@@ -206,7 +206,8 @@ struct CreditTests {
 
     @Test func qaSamplesIncludeTwoClaudeOrganizationsAndOpenAI() {
         let now = Date(timeIntervalSince1970: 1_795_219_200)
-        let providers = CreditSamples.providers(now: now)
+        // Keep the original three-provider regression assertions; the complete QA set is tested below.
+        let providers = CreditSamples.providers(now: now).filter { $0.id != "anthropic_mahidol" }
         #expect(providers.count == 3)
         #expect(providers.map(\.id) == ["anthropic", "anthropic_pho", "openai"])
         #expect(providers.map(\.providerType) == ["anthropic", "anthropic", "openai"])
@@ -220,6 +221,39 @@ struct CreditTests {
         #expect(rows[2].warningReason == .expiry(days: 2, amount: 28.66))
         let section = CreditsMenuPresentation(providers: providers, display: .providers, updatedAt: now, now: now)
         #expect(section.totalAmount == "≤$313.60 left")
+        #expect(section.warning == "OpenAI: $28.66 expires in 2 days · +1 more")
+    }
+
+    @Test func qaSamplesIncludeThreeClaudeOrganizationsWithProvenanceAndOpenAI() throws {
+        let now = Date(timeIntervalSince1970: 1_795_219_200)
+        let providers = CreditSamples.providers(now: now)
+        #expect(providers.count == 4)
+        #expect(providers.map(\.id) == ["anthropic", "anthropic_pho", "anthropic_mahidol", "openai"])
+        #expect(providers.map(\.providerType) == ["anthropic", "anthropic", "anthropic", "openai"])
+        #expect(providers.map(\.glyphProvider) == [.claude, .claude, .claude, .codex])
+        #expect(providers.map(\.label) == [
+            "Claude API · kkpk", "Claude API · pho", "Claude API · mahidol", "OpenAI API",
+        ])
+        for provider in providers.filter({ $0.type == "anthropic" }) {
+            #expect(provider.org?.contains(" · ") == true)
+            #expect(provider.account?.isEmpty == false)
+            let balance = try #require(provider.anchorBalance)
+            let tools = try #require(provider.spentByTool)
+            let spentSinceAnchor = try #require(provider.spentSinceAnchor)
+            let remaining = try #require(provider.remaining)
+            let spent = tools.values.reduce(0, +)
+            #expect(!tools.isEmpty)
+            #expect(abs(spent - spentSinceAnchor) < 0.0001)
+            #expect(abs(balance - spent - remaining) < 0.0001)
+        }
+        #expect(providers[2].spentByTool == ["research.mjs": 83.56])
+        let rows = providers.map { CreditRowPresentation($0, updatedAt: now, now: now) }
+        #expect(rows.map(\.warning) == [false, true, false, true])
+        #expect(rows.allSatisfy { $0.showsMeter })
+        #expect(rows[2].amount == "$402.77")
+        #expect(rows[3].warningReason == .expiry(days: 2, amount: 28.66))
+        let section = CreditsMenuPresentation(providers: providers, display: .providers, updatedAt: now, now: now)
+        #expect(section.totalAmount == "≤$716.37 left")
         #expect(section.warning == "OpenAI: $28.66 expires in 2 days · +1 more")
     }
 
@@ -399,6 +433,97 @@ struct CreditTests {
         ])
         #expect(!row.amount.contains("\n"))
         #expect(row.detail.contains("Granted $200.00"))
+    }
+
+    @Test func creditProvenanceKeysDecodeAndRemainOptional() throws {
+        let response = try JSONDecoder().decode(CreditsResponse.self, from: Data("""
+        {"providers":[
+        {"id":"anthropic","type":"anthropic","label":"Claude API · kkpk",
+         "org":"user.kkpk · Example Org (a1b2c3d4)","account":"kkpk",
+         "anchor_balance":199.93,"spent_by_tool":{"claude_api_agent":176.81,"claude_api":10.07}},
+        {"id":"openai","type":"openai","label":"OpenAI API","org":"OpenAI Organization","anchor_balance":90.08},
+        {"id":"legacy","label":"Legacy"},
+        {"id":"nulls","label":"Nulls","org":null,"account":null,"anchor_balance":null,"spent_by_tool":null}]}
+        """.utf8))
+        let claude = response.providers[0]
+        #expect(claude.org == "user.kkpk · Example Org (a1b2c3d4)")
+        #expect(claude.account == "kkpk")
+        #expect(claude.anchorBalance == 199.93)
+        #expect(claude.spentByTool == ["claude_api_agent": 176.81, "claude_api": 10.07])
+        #expect(response.providers[1].org == "OpenAI Organization")
+        #expect(response.providers[1].anchorBalance == 90.08)
+        #expect(response.providers[1].account == nil && response.providers[1].spentByTool == nil)
+        for legacy in Array(response.providers.suffix(2)) + [provider()] {
+            #expect(legacy.org == nil && legacy.account == nil)
+            #expect(legacy.anchorBalance == nil && legacy.spentByTool == nil)
+        }
+    }
+
+    @Test func detailItemsShowConsoleProvenanceAndDescendingToolsInOrder() throws {
+        let now = try #require(parseISO("2026-11-21T12:00:00Z"))
+        let utc = try #require(TimeZone(secondsFromGMT: 0))
+        let provider = CreditProvider(
+            id: "anthropic", type: "anthropic", label: "Claude API · kkpk", remaining: 13.05, granted: 200,
+            spentSinceAnchor: 186.88, anchorAt: "2026-11-21T00:00:00Z",
+            nextExpiry: CreditExpiry(date: "2026-12-09T00:00:00Z", amount: 13.05),
+            console: "https://platform.claude.com/settings/billing", extra: 9.07,
+            org: "user.kkpk · Example Org (a1b2c3d4)", account: "kkpk",
+            anchorBalance: 199.93, spentByTool: ["claude_api": 10.07, "claude_api_agent": 176.81])
+        let row = CreditRowPresentation(provider, updatedAt: now.addingTimeInterval(-300), now: now,
+                                        locale: Locale(identifier: "en_GB"), timeZone: utc)
+        #expect(row.detailItems == [
+            "Organization: Example Org (a1b2c3d4)",
+            "Account: user.kkpk",
+            "Console balance $199.93 on 21 Nov",
+            "Granted $200.00",
+            "Used since 21 Nov  $186.88",
+            "  · claude_api_agent  $176.81",
+            "  · claude_api  $10.07",
+            "Next expiry 9 Dec  $13.05",
+            "Purchased balance $9.07",
+            "Source: bridge ledger",
+            "Updated 5 min ago",
+        ])
+        #expect(row.amount == "$13.05")
+        #expect(row.detail.contains("Organization: Example Org (a1b2c3d4)"))
+    }
+
+    @Test func provenanceDetailsSplitOnlyFirstSeparatorAndOmitMissingData() throws {
+        let now = try #require(parseISO("2026-11-21T12:00:00Z"))
+        let utc = try #require(TimeZone(secondsFromGMT: 0))
+        for (org, account, expected) in [
+            ("login · First · Second", "alias", ["Organization: First · Second", "Account: login"]),
+            ("Organization without login", "pho", ["Organization: Organization without login", "Account: pho"]),
+            ("Organization only", nil, ["Organization: Organization only"]),
+            (nil, "mahidol", ["Account: mahidol"]),
+            ("", "", []),
+            (nil, nil, []),
+        ] as [(String?, String?, [String])] {
+            var fields = ["id": "a", "label": "A"]
+            fields["org"] = org
+            fields["account"] = account
+            let data = try JSONSerialization.data(withJSONObject: fields)
+            let provider = try JSONDecoder().decode(CreditProvider.self, from: data)
+            #expect(CreditFormatting.detailItems(provider, updatedAt: nil, now: now,
+                                                locale: Locale(identifier: "en_GB"), timeZone: utc) == expected)
+        }
+        for anchor in ["bad", ""] {
+            let provider = CreditProvider(id: "a", label: "A", remaining: 0, granted: .nan,
+                                          anchorAt: anchor, console: "https://example.com",
+                                          anchorBalance: 199.93, spentByTool: [:])
+            #expect(CreditFormatting.detailItems(provider, updatedAt: nil, now: now) == ["Source: bridge ledger"])
+        }
+        let provider = CreditProvider(
+            id: "a", label: "A", remaining: 0, granted: .nan, anchorAt: "2026-11-21T00:00:00Z",
+            console: "https://example.com", anchorBalance: .infinity,
+            spentByTool: ["research.mjs": 2, "claude_api": 2, "claude_api_agent": 3,
+                          "zero": 0, "negative": -1, "nan": .nan, "infinity": .infinity])
+        #expect(CreditFormatting.detailItems(provider, updatedAt: nil, now: now,
+                                            locale: Locale(identifier: "en_GB"), timeZone: utc) == [
+            "Used since 21 Nov  $0.00",
+            "  · claude_api_agent  $3.00", "  · claude_api  $2.00", "  · research.mjs  $2.00",
+            "Source: bridge ledger",
+        ])
     }
 
     @Test func detailsOmitMissingInvalidAndZeroExtraData() throws {

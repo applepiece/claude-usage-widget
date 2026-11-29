@@ -25,7 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs, urlencode
 
-SERVER_VERSION = "3.3.0"
+SERVER_VERSION = "3.3.1"
 PORT = 8737
 SERVICE = "Claude Code-credentials"
 CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
@@ -1045,6 +1045,7 @@ _credits_lock = threading.Lock()
 _costs_cache = {"at": 0.0, "key": None, "spent": None, "ttl": 0.0}
 COSTS_CACHE_SECONDS = 30 * 60
 COSTS_RETRY_SECONDS = 5 * 60
+PROMO_CREDIT_TOOLS = ("claude_api", "claude_api_agent", "research.mjs")
 
 
 class CreditConfigError(ValueError):
@@ -1092,6 +1093,7 @@ def credit_ledger_spend(providers):
     directories = ([Path(p).expanduser() for p in override.split(os.pathsep) if p]
                    if override is not None else defaults)
     totals = {provider: [] for provider in providers}
+    by_tool = {provider: {} for provider in providers}
     partial = set()
     seen = set()
     for directory in directories:
@@ -1114,7 +1116,7 @@ def credit_ledger_spend(providers):
                             provider = entry.get("provider")
                             if not isinstance(provider, str):
                                 raise ValueError("invalid ledger provider")
-                            if provider == "anthropic" and entry.get("tool") != "claude_api":
+                            if provider == "anthropic" and entry.get("tool") not in PROMO_CREDIT_TOOLS:
                                 continue
                             affected = [identifier for identifier, binding in providers.items()
                                         if binding["type"] == provider]
@@ -1140,11 +1142,16 @@ def credit_ledger_spend(providers):
                             for identifier in affected:
                                 if at > providers[identifier]["anchor_at"]:
                                     totals[identifier].append(usd)
+                                    if provider == "anthropic":
+                                        by_tool[identifier].setdefault(entry["tool"], []).append(usd)
                         except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
                             partial.update(affected)
             except OSError:
                 partial.update(providers)
-    return {provider: (math.fsum(costs), provider in partial) for provider, costs in totals.items()}
+    return {provider: (math.fsum(costs), provider in partial,
+                       {tool: math.fsum(amounts) for tool, amounts in by_tool[provider].items()
+                        if math.fsum(amounts) > 0})
+            for provider, costs in totals.items()}
 
 
 def openai_credit_spend(anchor):
@@ -1232,7 +1239,7 @@ def credit_grants(provider_type, data, anchor_at):
 
 
 def credit_provider(provider, provider_type, data, anchor_at, grants, extra, ledger, now):
-    spent, partial = ledger
+    spent, partial, spent_by_tool = ledger
     source = "ledger_partial" if partial else "ledger"
     if provider_type == "openai":
         exact = openai_credit_spend(anchor_at)
@@ -1260,6 +1267,18 @@ def credit_provider(provider, provider_type, data, anchor_at, grants, extra, led
     }
     if extra is not None:
         row["extra"] = extra
+    if isinstance(data.get("org"), str) and data["org"]:
+        row["org"] = data["org"]
+    if provider_type == "anthropic":
+        account = data.get("ledger_account", "anthropic")
+        row["account"] = {"anthropic": "kkpk", "anthropic-pho": "pho",
+                          "anthropic-mahidol": "mahidol"}.get(account, account)
+        row["anchor_balance"] = data["anchor"]["promo_remaining"]
+        row["spent_by_tool"] = spent_by_tool
+    else:
+        balance = data["anchor"].get("remaining")
+        if isinstance(balance, (int, float)) and not isinstance(balance, bool) and math.isfinite(balance):
+            row["anchor_balance"] = balance
     return row
 
 

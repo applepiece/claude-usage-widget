@@ -1050,7 +1050,7 @@ def send(value):
     print(json.dumps(value), flush=True)
 initialize = receive()
 assert initialize == {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
-    "clientInfo": {"name": "claude-usage-widget", "version": "3.3.0"}}}
+    "clientInfo": {"name": "claude-usage-widget", "version": "3.3.1"}}}
 send({"method": "configWarning", "params": {}})
 send({"id": 1, "result": {}})
 assert receive() == {"jsonrpc": "2.0", "method": "initialized"}
@@ -1142,7 +1142,7 @@ sys.stdin.read()
         with patch.object(server, "fetch_usage", return_value=usage), patch.object(server, "fetch_account", return_value={"logged_in": False}):
             self.assertEqual(json.loads(self.request("GET", "/api/usage")[1]), usage)
             self.assertEqual(json.loads(self.request("GET", "/api/account")[1]), {"logged_in": False})
-        self.assertEqual(self.request("GET", "/api/ping"), (200, b'{"ok":true,"version":"3.3.0"}'))
+        self.assertEqual(self.request("GET", "/api/ping"), (200, b'{"ok":true,"version":"3.3.1"}'))
         for path in ("/", "/index.html"):
             code, body = self.request("GET", path)
             self.assertEqual(code, 200)
@@ -1439,6 +1439,125 @@ class CreditsTests(unittest.TestCase):
         row = self.providers()["anthropic"]
         self.assertEqual((row["remaining"], row["granted"], row["next_expiry"]), (0, 0, None))
         self.assertEqual(row["extra"], 9.07)
+
+    def test_promo_tools_and_provenance_use_same_anchor_and_dedup_rules(self):
+        self.assertEqual(server.PROMO_CREDIT_TOOLS, ("claude_api", "claude_api_agent", "research.mjs"))
+        self.clean_ledgers()
+        data = self.data["providers"]["anthropic"]
+        data.update(org="user.kkpk · Example Org (a1b2c3d4)", ledger_account="anthropic")
+        data["anchor"].update(at="2026-11-21T00:00:00Z", promo_remaining=199.93)
+        self.save_config()
+        agent = {**json.loads(self.account_entry("anthropic", 176.81, tool="claude_api_agent")),
+                 "id": "agent-fixture"}
+        lines = [self.account_entry("anthropic", 10.07), json.dumps(agent),
+                 self.account_entry("anthropic", 0, tool="research.mjs")]
+        for tool in server.PROMO_CREDIT_TOOLS:
+            lines += [self.account_entry("anthropic", 99, ts=data["anchor"]["at"], tool=tool),
+                      self.account_entry("anthropic", 99, ts=self.anchor, tool=tool)]
+        for tool in ("claude_cli", "agent_sdk", "unrelated"):
+            lines += [self.account_entry("anthropic", 100, tool=tool),
+                      self.account_entry("anthropic", None, tool=tool)]
+        self.write_ledger(lines)
+        (self.dirs[1] / "replica.jsonl").write_text(
+            json.dumps(agent, sort_keys=True, separators=(",", ":")) + "\n")
+        code, body = self.request("GET", "/api/credits")
+        self.assertEqual(code, 200)
+        row = json.loads(body)["providers"][0]
+        self.assertEqual(row["org"], data["org"])
+        self.assertEqual(row["account"], "kkpk")
+        self.assertEqual(row["anchor_balance"], 199.93)
+        self.assertEqual(row["spent_by_tool"], {"claude_api_agent": 176.81, "claude_api": 10.07})
+        self.assertAlmostEqual(row["spent_since_anchor"], 186.88)
+        self.assertAlmostEqual(sum(row["spent_by_tool"].values()), row["spent_since_anchor"])
+        self.assertAlmostEqual(row["remaining"], 13.05)
+        self.assertEqual(row["spend_source"], "ledger")
+        self.assertAlmostEqual(row["next_expiry"]["amount"], 13.05)
+        self.assertEqual(row["extra"], 9.07)
+
+    def test_research_spend_and_provenance_are_scoped_to_each_console_account(self):
+        self.clean_ledgers()
+        self.add_claude_organization()
+        providers = self.data["providers"]
+        mahidol = json.loads(json.dumps(providers["anthropic"]))
+        mahidol.update(type="anthropic", ledger_account="anthropic-mahidol",
+                       label="Claude API · mahidol", org="heng.mahidol · Mahidol Organization")
+        mahidol["anchor"]["promo_remaining"] = 486.33
+        mahidol["grants"][0]["amount"] = 500
+        custom = json.loads(json.dumps(providers["anthropic"]))
+        custom.update(type="anthropic", ledger_account="custom-console")
+        providers.update(anthropic_mahidol=mahidol, custom=custom)
+        self.save_config()
+        research = self.account_entry("anthropic-mahidol", 83.56, tool="research.mjs")
+        self.write_ledger([self.account_entry("anthropic", 2, tool="claude_api_agent"),
+                           self.account_entry("anthropic-pho", 3, tool="research.mjs"),
+                           research, self.account_entry("custom-console", 4),
+                           self.account_entry("anthropic-mahidol", 99, tool="agent_sdk"),
+                           self.account_entry("anthropic-mahidol", 99, tool="claude_cli")])
+        (self.dirs[1] / "replica.jsonl").write_text(research + "\n")
+        rows = self.providers()
+        for identifier, account, tools in (
+                ("anthropic", "kkpk", {"claude_api_agent": 2}),
+                ("anthropic_pho", "pho", {"research.mjs": 3}),
+                ("anthropic_mahidol", "mahidol", {"research.mjs": 83.56}),
+                ("custom", "custom-console", {"claude_api": 4})):
+            with self.subTest(identifier=identifier):
+                row = rows[identifier]
+                self.assertEqual(row["account"], account)
+                self.assertEqual(row["spent_by_tool"], tools)
+                self.assertEqual(row["spent_since_anchor"], sum(tools.values()))
+                self.assertEqual(row["anchor_balance"], providers[identifier]["anchor"]["promo_remaining"])
+                self.assertEqual(row["spend_source"], "ledger")
+        self.assertEqual(rows["anthropic_mahidol"]["org"], mahidol["org"])
+        self.assertAlmostEqual(rows["anthropic_mahidol"]["remaining"], 402.77)
+
+    def test_new_promo_tools_with_unknown_cost_still_mark_only_matching_account_partial(self):
+        self.clean_ledgers()
+        self.add_claude_organization()
+        for tool in ("claude_api_agent", "research.mjs"):
+            with self.subTest(tool=tool):
+                self.write_ledger([self.account_entry("anthropic-pho", None, tool=tool),
+                                   self.account_entry("anthropic-pho", 1.25, tool=tool)])
+                rows = self.providers()
+                self.assertEqual(rows["anthropic_pho"]["spend_source"], "ledger_partial")
+                self.assertEqual(rows["anthropic_pho"]["spent_by_tool"], {tool: 1.25})
+                self.assertEqual(rows["anthropic_pho"]["spent_since_anchor"], 1.25)
+                self.assertEqual(rows["anthropic"]["spend_source"], "ledger")
+                self.assertEqual(rows["anthropic"]["spent_by_tool"], {})
+                self.assertEqual(rows["openai"]["spend_source"], "ledger")
+
+    def test_credit_org_is_optional_and_openai_anchor_balance_is_metadata_only(self):
+        for org in (None, "", 17, [], {}, True):
+            with self.subTest(org=org):
+                for data in self.data["providers"].values():
+                    data["org"] = org
+                self.save_config()
+                for row in self.providers().values():
+                    self.assertNotIn("org", row)
+        for data in self.data["providers"].values():
+            data["org"] = "Fixture organization"
+        self.save_config()
+        rows = self.providers()
+        self.assertEqual(rows["anthropic"]["org"], "Fixture organization")
+        self.assertEqual(rows["anthropic"]["account"], "kkpk")
+        self.assertEqual(rows["anthropic"]["anchor_balance"], 199.95)
+        self.assertEqual(rows["openai"]["org"], "Fixture organization")
+        self.assertEqual(rows["openai"]["anchor_balance"], 90.08)
+        self.assertNotIn("account", rows["openai"])
+        self.assertNotIn("spent_by_tool", rows["openai"])
+        anchor = self.data["providers"]["openai"]["anchor"]
+        for balance in (0, 90, None, "90.08", True, [], float("nan"), float("inf")):
+            with self.subTest(balance=balance):
+                anchor["remaining"] = balance
+                self.save_config()
+                row = self.providers()["openai"]
+                if type(balance) in (int, float) and balance in (0, 90):
+                    self.assertEqual(row["anchor_balance"], balance)
+                else:
+                    self.assertNotIn("anchor_balance", row)
+                self.assertAlmostEqual(row["remaining"], 88.83)
+        anchor.pop("remaining")
+        self.save_config()
+        self.assertNotIn("anchor_balance", self.providers()["openai"])
 
     def test_empty_or_malformed_ledger_marks_both_providers_partial(self):
         for content in ("", "not json\n", "[]\n", "\n"):

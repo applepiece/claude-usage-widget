@@ -43,11 +43,17 @@ public struct CreditProvider: Decodable, Sendable, Identifiable {
     public let note: String?
     public let extra: Double?
     public let error: String?
+    public let org: String?
+    public let account: String?
+    public let anchorBalance: Double?
+    public let spentByTool: [String: Double]?
 
     public init(id: String, type: String? = nil, label: String, remaining: Double, granted: Double,
                 spentSinceAnchor: Double = 0, spendSource: CreditSpendSource = .ledger,
                 anchorAt: String, nextExpiry: CreditExpiry? = nil, console: String,
-                staleDays: Int = 0, note: String? = nil, extra: Double? = nil, error: String? = nil) {
+                staleDays: Int = 0, note: String? = nil, extra: Double? = nil, error: String? = nil,
+                org: String? = nil, account: String? = nil, anchorBalance: Double? = nil,
+                spentByTool: [String: Double]? = nil) {
         self.id = id
         self.type = type
         self.label = label
@@ -62,15 +68,21 @@ public struct CreditProvider: Decodable, Sendable, Identifiable {
         self.note = note
         self.extra = extra
         self.error = error
+        self.org = org
+        self.account = account
+        self.anchorBalance = anchorBalance
+        self.spentByTool = spentByTool
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, type, label, remaining, granted, console, note, extra, error
+        case id, type, label, remaining, granted, console, note, extra, error, org, account
         case spentSinceAnchor = "spent_since_anchor"
         case spendSource = "spend_source"
         case anchorAt = "anchor_at"
         case nextExpiry = "next_expiry"
         case staleDays = "stale_days"
+        case anchorBalance = "anchor_balance"
+        case spentByTool = "spent_by_tool"
     }
 
     public var providerType: String { type ?? id }
@@ -100,11 +112,21 @@ public enum CreditSamples {
             CreditProvider(id: "anthropic", type: "anthropic", label: "Claude API · kkpk", remaining: 199.52, granted: 200,
                            spentSinceAnchor: 0.48, anchorAt: anchor,
                            nextExpiry: CreditExpiry(date: expiry, amount: 199.52),
-                           console: "https://platform.claude.com/settings/billing", extra: 9.07),
+                           console: "https://platform.claude.com/settings/billing", extra: 9.07,
+                           org: "user.kkpk · Example Org (a1b2c3d4)", account: "kkpk",
+                           anchorBalance: 200, spentByTool: ["claude_api_agent": 0.40, "claude_api": 0.08]),
             CreditProvider(id: "anthropic_pho", type: "anthropic", label: "Claude API · pho", remaining: 24, granted: 200,
                            spentSinceAnchor: 176, spendSource: .ledgerPartial, anchorAt: anchor,
                            nextExpiry: CreditExpiry(date: expiry, amount: 24),
-                           console: "https://platform.claude.com/settings/billing", extra: 0),
+                           console: "https://platform.claude.com/settings/billing", extra: 0,
+                           org: "heng.pho · Pho Organization", account: "pho",
+                           anchorBalance: 200, spentByTool: ["claude_api_agent": 170, "claude_api": 6]),
+            CreditProvider(id: "anthropic_mahidol", type: "anthropic", label: "Claude API · mahidol",
+                           remaining: 402.77, granted: 500, spentSinceAnchor: 83.56, anchorAt: anchor,
+                           nextExpiry: CreditExpiry(date: expiry, amount: 402.77),
+                           console: "https://platform.claude.com/settings/billing",
+                           org: "heng.mahidol · Mahidol Organization", account: "mahidol",
+                           anchorBalance: 486.33, spentByTool: ["research.mjs": 83.56]),
             CreditProvider(id: "openai", type: "openai", label: "OpenAI API", remaining: 90.08, granted: 111,
                            spentSinceAnchor: 20.92, spendSource: .costsAPI, anchorAt: anchor,
                            nextExpiry: CreditExpiry(date: iso.string(from: now.addingTimeInterval(2 * 86400)), amount: 28.66),
@@ -311,6 +333,28 @@ public enum CreditFormatting {
     public static func detailItems(_ provider: CreditProvider, updatedAt: Date?, now: Date,
                                    locale: Locale = .current, timeZone: TimeZone = .current) -> [String] {
         var items: [String] = []
+        var account = provider.account
+        if let org = provider.org, !org.isEmpty {
+            let organization: String
+            if let separator = org.range(of: " · ") {
+                account = String(org[..<separator.lowerBound])
+                organization = String(org[separator.upperBound...])
+            } else {
+                organization = org
+            }
+            if !organization.isEmpty {
+                items.append(String(localized: "Organization: \(organization)", locale: locale))
+            }
+        }
+        if let account, !account.isEmpty {
+            items.append(String(localized: "Account: \(account)", locale: locale))
+        }
+        if let balance = provider.anchorBalance, balance.isFinite,
+           let anchor = provider.anchorAt.flatMap(date) {
+            let day = shortDate(anchor, locale: locale, timeZone: timeZone)
+            let value = amount(balance)
+            items.append(String(localized: "Console balance \(value) on \(day)", locale: locale))
+        }
         if let granted = provider.granted, granted.isFinite {
             let value = amount(granted)
             items.append(String(localized: "Granted \(value)", locale: locale))
@@ -320,6 +364,15 @@ public enum CreditFormatting {
             let day = shortDate(anchor, locale: locale, timeZone: timeZone)
             let value = amount(spent)
             items.append(String(localized: "Used since \(day)  \(value)", locale: locale))
+        }
+        // Same cut-off as envoy's accounts detail line, so both list the same tools.
+        let tools = (provider.spentByTool ?? [:]).filter { $0.value.isFinite && $0.value >= 0.005 }
+            .sorted { lhs, rhs in
+                lhs.value == rhs.value ? lhs.key < rhs.key : lhs.value > rhs.value
+            }
+        for (tool, spent) in tools {
+            let value = amount(spent)
+            items.append(String(localized: "  · \(tool)  \(value)", locale: locale))
         }
         if let expiry = provider.nextExpiry, expiry.amount.isFinite, let date = date(expiry.date) {
             let day = shortDate(date, locale: locale, timeZone: timeZone)
