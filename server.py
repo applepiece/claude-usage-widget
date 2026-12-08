@@ -27,7 +27,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs, urlencode
 
-SERVER_VERSION = "3.5.0"
+SERVER_VERSION = "3.5.1"
 PORT = 8737
 SERVICE = "Claude Code-credentials"
 CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
@@ -1867,7 +1867,9 @@ def update_credit_anchor(update):
             write_credits_config(path, config, now)
             return row
         grants = data["grants"]
-        latest = max(grants, key=lambda grant: credit_timestamp(grant["expires"]), default=None)
+        # Exhausted grants can expire later than the grant funding the balance.
+        latest = max(grants, key=lambda grant: (grant.get("remaining", grant["amount"]) > 0,
+                                               credit_timestamp(grant["expires"])), default=None)
         if expiry is not None and (latest is None or expiry.timestamp() > credit_timestamp(latest["expires"])):
             target = {"name": latest.get("name", "Credit grant") if latest else "Credit grant",
                       "amount": latest["recurs"]["amount"] if latest and "recurs" in latest else balance,
@@ -1877,7 +1879,8 @@ def update_credit_anchor(update):
             grants.append(target)
         else:
             target = max((grant for grant in grants if credit_timestamp(grant["expires"]) > now.timestamp()),
-                         key=lambda grant: credit_timestamp(grant["expires"]), default=None)
+                         key=lambda grant: (grant.get("remaining", grant["amount"]) > 0,
+                                            credit_timestamp(grant["expires"])), default=None)
             if target is None:
                 raise CreditConfigError("no live grant")
             target["remaining"] = balance

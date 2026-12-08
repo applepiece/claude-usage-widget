@@ -479,9 +479,9 @@ class ServerTests(unittest.TestCase):
                 self.assertEqual(self.request("POST", path, headers, body), (400, b'{"ok":false,"error":"invalid body"}'))
         self.assertFalse((self.home / "app").exists())
 
-    def test_server_version_is_350(self):
-        self.assertEqual(server.SERVER_VERSION, "3.5.0")
-        self.assertEqual(json.loads(self.request("GET", "/api/ping")[1]), {"ok": True, "version": "3.5.0"})
+    def test_server_version_is_351(self):
+        self.assertEqual(server.SERVER_VERSION, "3.5.1")
+        self.assertEqual(json.loads(self.request("GET", "/api/ping")[1]), {"ok": True, "version": "3.5.1"})
 
     def probe_response(self, headers=None):
         self.urlopen.side_effect = lambda *a, **k: Response(headers=headers)
@@ -1421,7 +1421,7 @@ def send(value):
     print(json.dumps(value), flush=True)
 initialize = receive()
 assert initialize == {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
-    "clientInfo": {"name": "claude-usage-widget", "version": "3.5.0"}}}
+    "clientInfo": {"name": "claude-usage-widget", "version": "3.5.1"}}}
 send({"method": "configWarning", "params": {}})
 send({"id": 1, "result": {}})
 assert receive() == {"jsonrpc": "2.0", "method": "initialized"}
@@ -1513,7 +1513,7 @@ sys.stdin.read()
         with patch.object(server, "fetch_usage", return_value=usage), patch.object(server, "fetch_account", return_value={"logged_in": False}):
             self.assertEqual(json.loads(self.request("GET", "/api/usage")[1]), usage)
             self.assertEqual(json.loads(self.request("GET", "/api/account")[1]), {"logged_in": False})
-        self.assertEqual(self.request("GET", "/api/ping"), (200, b'{"ok":true,"version":"3.5.0"}'))
+        self.assertEqual(self.request("GET", "/api/ping"), (200, b'{"ok":true,"version":"3.5.1"}'))
         for path in ("/", "/index.html"):
             code, body = self.request("GET", path)
             self.assertEqual(code, 200)
@@ -2111,6 +2111,65 @@ class CreditsTests(unittest.TestCase):
         self.write_ledger([self.entry("openai", 99.92)])
         row = self.providers()["openai"]
         self.assertEqual((row["remaining"], row["granted"]), (0, 100))
+
+    def openai_grants_with_exhausted_may_grants(self):
+        self.clean_ledgers()
+        self.clock.return_value = server.credit_timestamp("2026-12-08T12:00:00Z")
+        data = self.data["providers"]["openai"]
+        data["anchor"].update(at="2026-12-08T12:00:00Z", remaining=99.92)
+        data["grants"] = [
+            {"name": "ChatGPT Pro API credit", "amount": 100, "remaining": 99.92,
+             "expires": "2027-01-06", "recurs": {"months": 1, "amount": 100}},
+            *({"name": "grant May 2026", "amount": amount, "remaining": 0, "expires": "2027-06-01"}
+              for amount in (10, 5, 5))]
+        self.save_config()
+        return data["grants"]
+
+    def test_post_openai_prefers_funded_grant_over_exhausted_may_grants(self):
+        before = self.openai_grants_with_exhausted_may_grants()
+        code, body = self.post_anchor({"id": "openai", "balance": 99.82})
+        self.assertEqual(code, 200)
+        grants = json.loads(self.config.read_text())["providers"]["openai"]["grants"]
+        self.assertEqual(grants, [{**before[0], "remaining": 99.82}, *before[1:]])
+        self.assertEqual((body["provider"]["remaining"], body["provider"]["granted"]), (99.82, 100))
+        self.assertEqual(body["provider"], self.providers()["openai"])
+
+    def test_post_openai_expiry_appends_past_funded_grant_preserves_may_grants(self):
+        before = self.openai_grants_with_exhausted_may_grants()
+        code, body = self.post_anchor({"id": "openai", "balance": 99.82, "expires": "2027-02-06"})
+        self.assertEqual(code, 200)
+        grants = json.loads(self.config.read_text())["providers"]["openai"]["grants"]
+        previous = {**before[0], "remaining": 0}
+        previous.pop("recurs")
+        self.assertEqual(grants, [previous, *before[1:], {
+            "name": "ChatGPT Pro API credit", "amount": 100, "remaining": 99.82,
+            "received": "2026-12-08", "expires": "2027-02-06T00:00:00+07:00",
+            "recurs": {"months": 1, "amount": 100}}])
+        self.assertEqual((body["provider"]["remaining"], body["provider"]["granted"]), (99.82, 100))
+        self.assertEqual(body["provider"], self.providers()["openai"])
+
+    def test_post_anchor_prefers_latest_funded_live_grant_with_exhausted_fallback(self):
+        for provider in ("openai", "anthropic"):
+            for remaining in (0, 5):
+                with self.subTest(provider=provider, remaining=remaining):
+                    before = [
+                        {"amount": 20, "remaining": 20, "expires": "2026-11-24T12:00:00Z"},
+                        {"amount": 20, "remaining": remaining, "expires": "2026-12-01"},
+                        {"amount": 20, "remaining": remaining, "expires": "2026-12-09"},
+                        {"amount": 20, "remaining": 0, "expires": "2027-06-01"}]
+                    self.data["providers"][provider]["grants"] = before
+                    self.save_config()
+                    code, _ = self.post_anchor({"id": provider, "balance": 8.5})
+                    self.assertEqual(code, 200)
+                    grants = json.loads(self.config.read_text())["providers"][provider]["grants"]
+                    target = 2 if remaining > 0 else 3
+                    expected = [dict(grant) for grant in before]
+                    expected[target]["remaining"] = 8.5
+                    if provider == "openai":
+                        for index in range(1, len(expected)):
+                            if index != target:
+                                expected[index]["remaining"] = 0
+                    self.assertEqual(grants, expected)
 
     def test_post_openai_appends_grant_moves_recurrence_preserves_fields_and_backup(self):
         self.clean_ledgers()
