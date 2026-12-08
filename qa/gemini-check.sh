@@ -33,11 +33,11 @@ capture() {
 for appearance in light dark; do
     capture "menu-$appearance" --qa-appearance "$appearance" --qa-open menu
     capture "gemini-primary-$appearance" --qa-appearance "$appearance" --qa-open menu \
-        --qa-defaults primaryAccount=gemini-pho --qa-defaults secondaryAccount=gemini-apple
+        --qa-defaults primaryAccount=gemini-personal --qa-defaults secondaryAccount=gemini-work
     capture "gemini-weekly-models-$appearance" --qa-appearance "$appearance" --qa-open menu \
-        --qa-defaults primaryAccount=gemini-pho \
+        --qa-defaults primaryAccount=gemini-personal \
         --qa-defaults 'barSlots=session,weekly,weekly:Claude and GPT models'
     capture "settings-accounts-$appearance" --qa-appearance "$appearance" --qa-open settings-accounts
 done
 
-printf 'Review Claude, Codex, Gemini order; both Gemini rows; blue accents; Plan ends 2026-12-19; apple login hint; model weekly 0%%.\n'
+printf 'Review Claude, Codex, Gemini order; both Gemini rows; blue accents; Plan ends 2026-12-19; work login hint; model weekly 0%%.\n'

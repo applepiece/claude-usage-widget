@@ -27,7 +27,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs, urlencode
 
-SERVER_VERSION = "3.4.0"
+SERVER_VERSION = "3.5.0"
 PORT = 8737
 SERVICE = "Claude Code-credentials"
 CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
@@ -302,6 +302,7 @@ def fetch_usage():
 # The multi-account API deliberately projects a fixed set of public fields. The
 # registry and caches may hold credentials; neither is ever serialized directly.
 _registry_lock = threading.Lock()
+_app_accounts_lock = threading.Lock()
 _account_states = {}
 MESSAGES_URL = "https://api.anthropic.com/v1/messages"
 
@@ -315,6 +316,213 @@ def probe_seconds():
 
 def public_text(value):
     return value if isinstance(value, str) and "sk-ant-" not in value else None
+
+
+class AccountConfigError(ValueError):
+    """A public diagnostic that never includes a credential or filesystem path."""
+
+
+def app_accounts_dir():
+    return Path(os.environ.get("CLAUDE_USAGE_APP_DIR", str(
+        Path.home() / "Library/Application Support/ClaudeUsage"))).expanduser()
+
+
+def read_app_accounts():
+    try:
+        config = json.loads((app_accounts_dir() / "accounts.json").read_text(encoding="utf-8"))
+        if not isinstance(config, dict) or not isinstance(config.get("accounts"), list):
+            raise ValueError()
+        ids = set()
+        for account in config["accounts"]:
+            if (not isinstance(account, dict)
+                    or not isinstance(account.get("id"), str)
+                    or not re.fullmatch(r"app-[a-z0-9]+(?:-[a-z0-9]+)*", account["id"])
+                    or account["id"] in ids
+                    or account.get("provider") not in ("claude", "codex", "gemini")
+                    or not public_text(account.get("label"))
+                    or (account["provider"] != "claude" and
+                        (not isinstance(account.get("home"), str)
+                         or not Path(account["home"]).is_absolute()))):
+                raise ValueError()
+            ids.add(account["id"])
+        return config
+    except FileNotFoundError:
+        return {"accounts": []}
+    except (OSError, UnicodeError, ValueError, TypeError, RecursionError):
+        raise AccountConfigError("Account registry is unreadable.") from None
+
+
+def app_registry():
+    try:
+        entries = read_app_accounts()["accounts"]
+    except AccountConfigError:
+        return []
+    accounts = []
+    for entry in entries:
+        account = {key: entry[key] for key in ("id", "provider", "label")}
+        account.update(source="app", machine_login=False, email=None, plan=None, expires_at=None)
+        if entry["provider"] == "claude":
+            try:
+                token = (app_accounts_dir() / "tokens" / (entry["id"] + ".token")).read_text()
+                if not token.startswith("sk-ant-oat01-") or any(c.isspace() for c in token):
+                    token = ""
+            except (OSError, UnicodeError):
+                token = ""
+            account["_token"] = token
+        else:
+            account["_home"] = entry["home"]
+        accounts.append(account)
+    return accounts
+
+
+def widget_label(value, error_type):
+    if (not public_text(value) or not value.strip() or not re.fullmatch(r"[A-Za-z0-9 ._-]{1,24}", value)):
+        raise error_type("Label must be 1–24 letters, digits, spaces, dots, underscores or hyphens.")
+    return value
+
+
+def unique_widget_id(prefix, label, used, removed=()):
+    slug = re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-") or "account"
+    base = prefix + slug
+    identifier = base
+    suffix = 2
+    while identifier in used or any(name.startswith(identifier + "-") for name in removed):
+        identifier = base + "-" + str(suffix)
+        suffix += 1
+    return identifier
+
+
+def check_account_duplicates(provider, label, home, accounts):
+    for account in accounts:
+        if account.get("provider") != provider:
+            continue
+        if account["label"].casefold() == label.casefold():
+            raise AccountConfigError("An account with that label already exists for this provider.")
+        if home is not None:
+            try:
+                other = Path(account.get("_home", account.get("home"))).expanduser().resolve()
+            except (OSError, ValueError, TypeError, RuntimeError):
+                continue
+            if other == home:
+                name = public_text(account["label"]) or "another account"
+                raise AccountConfigError("That folder is already used by " + name + ".")
+
+
+def write_app_accounts(config):
+    directory = app_accounts_dir()
+    try:
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=directory,
+                                         prefix="accounts.", suffix=".tmp", delete=False) as output:
+            os.chmod(output.name, 0o600)
+            json.dump(config, output, indent=2, ensure_ascii=False)
+            output.write("\n")
+        os.replace(output.name, directory / "accounts.json")
+    except (OSError, ValueError, TypeError):
+        # Retain an interrupted private tempfile rather than deleting user data.
+        raise AccountConfigError("Account registry is unwritable.") from None
+
+
+def add_app_account(update):
+    provider = update.get("provider")
+    if provider not in ("claude", "codex", "gemini"):
+        raise AccountConfigError("Choose Claude, Codex or Gemini.")
+    label = widget_label(update.get("label"), AccountConfigError)
+    home = None
+    resolved_home = None
+    if provider == "claude":
+        token = update.get("token")
+        if (not isinstance(token, str) or not token.startswith("sk-ant-oat01-")
+                or len(token) <= len("sk-ant-oat01-") or any(c.isspace() for c in token)):
+            raise AccountConfigError("Enter a valid Claude setup token without whitespace.")
+    else:
+        try:
+            value = update.get("home")
+            if not isinstance(value, str) or not value:
+                raise ValueError()
+            path = Path(value).expanduser()
+            if not path.is_absolute() or not path.is_dir():
+                raise ValueError()
+            if provider == "codex":
+                if not (path / "auth.json").is_file():
+                    raise ValueError()
+            elif not (path / ".gemini/antigravity-cli/antigravity-oauth-token").read_bytes().strip():
+                raise ValueError()
+            home = str(path)
+            resolved_home = path.resolve()
+        except (OSError, ValueError, RuntimeError):
+            message = ("Choose an existing home directory containing auth.json." if provider == "codex" else
+                       "Choose an existing home directory with a non-empty Gemini antigravity token.")
+            raise AccountConfigError(message) from None
+    # Registry discovery can fetch the machine profile. Never hold the write
+    # lock while waiting for Keychain or the network; re-check app races below.
+    accounts = account_registry()
+    check_account_duplicates(provider, label, resolved_home, accounts)
+    with _app_accounts_lock:
+        config = read_app_accounts()
+        check_account_duplicates(provider, label, resolved_home, config["accounts"])
+        directory = app_accounts_dir()
+        used = {a["id"] for a in accounts + config["accounts"]}
+        used.update(p.stem for p in (directory / "tokens").glob("*.token"))
+        removed = [p.name for p in (directory / "removed").glob("*")]
+        identifier = unique_widget_id("app-", label, used, removed)
+        entry = {"id": identifier, "provider": provider, "label": label, "home": home,
+                 "added_at": datetime.fromtimestamp(time.time(), CREDITS_TIMEZONE).isoformat(timespec="seconds")}
+        if provider == "claude":
+            try:
+                directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+                tokens = directory / "tokens"
+                tokens.mkdir(mode=0o700, exist_ok=True)
+                fd = os.open(tokens / (identifier + ".token"), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                with os.fdopen(fd, "w", encoding="utf-8") as output:
+                    output.write(token)
+            except (OSError, UnicodeError):
+                raise AccountConfigError("Account token could not be saved.") from None
+        config["accounts"].append(entry)
+        write_app_accounts(config)
+    return {"id": identifier, "label": public_text(label), "provider": provider,
+            "source": "app", "removable": True, "origin": "app"}
+
+
+def remove_app_account(update):
+    identifier = update.get("id")
+    if not isinstance(identifier, str):
+        raise AccountConfigError("Unknown account")
+    with _app_accounts_lock:
+        config = read_app_accounts()
+        entry = next((a for a in config["accounts"] if a["id"] == identifier), None)
+        if entry is None:
+            account = next((a for a in account_registry() if a["id"] == identifier), None)
+            if account is None:
+                raise AccountConfigError("Unknown account")
+            label = public_text(account["label"]) or "This account"
+            raise AccountConfigError(label + " is managed outside Claude Usage. Hide it instead.")
+        token = app_accounts_dir() / "tokens" / (identifier + ".token")
+        destination = None
+        try:
+            if entry["provider"] == "claude" and token.exists():
+                removed = app_accounts_dir() / "removed"
+                removed.mkdir(mode=0o700, exist_ok=True)
+                stamp = datetime.fromtimestamp(time.time(), CREDITS_TIMEZONE).strftime("%Y%m%d-%H%M%S")
+                name = identifier + "-" + stamp
+                destination = removed / (name + ".token")
+                suffix = 2
+                while destination.exists():
+                    destination = removed / (name + "-" + str(suffix) + ".token")
+                    suffix += 1
+                os.chmod(token, 0o600)
+                os.replace(token, destination)
+            config["accounts"].remove(entry)
+            write_app_accounts(config)
+        except (OSError, AccountConfigError):
+            if destination is not None and destination.exists():
+                try:
+                    os.replace(destination, token)
+                except OSError:
+                    # A failed rollback still leaves the credential in removed/.
+                    pass
+            raise AccountConfigError("Account could not be removed.") from None
+        return str(destination.relative_to(app_accounts_dir())) if destination is not None else None
 
 
 def codex_registry():
@@ -591,7 +799,12 @@ def account_registry():
                 accounts.append(machine)
     for account in accounts:
         account["provider"] = "claude"
-    return accounts + codex_registry() + gemini_registry()
+    accounts += codex_registry() + gemini_registry() + app_registry()
+    for account in accounts:
+        account["removable"] = account["source"] == "app"
+        account["origin"] = ("app" if account["removable"] else
+                             "this_mac" if account["source"] == "keychain" else "envoy")
+    return accounts
 
 
 def valid_percent(value):
@@ -1004,7 +1217,7 @@ def fetch_registered_account(account, force=False):
             snapshot, status = fetch_gemini_snapshot(account, state, now)
         elif now >= state["next_at"]:
             state["attempt_at"] = now
-            used_probe = account["source"] == "token"
+            used_probe = account["source"] in ("token", "app")
             try:
                 if used_probe:
                     snapshot = probe_usage(account.get("_token"))
@@ -1028,7 +1241,9 @@ def fetch_registered_account(account, force=False):
         if not (is_codex or is_gemini):
             snapshot, status = state["snapshot"] or {}, state["state"]
         result = {key: account.get(key) for key in
-                  ("id", "label", "email", "plan", "source", "machine_login", "expires_at", "provider")}
+                  ("id", "label", "email", "plan", "source", "machine_login", "expires_at", "provider",
+                   "removable", "origin")}
+        result["label"] = public_text(result["label"])
         if is_codex:
             result.update(email=state.get("email"), plan=state.get("plan"))
         result.update({key: snapshot.get(key) for key in
@@ -1087,6 +1302,18 @@ def credit_datetime(value):
 
 def credit_timestamp(value):
     return credit_datetime(value).timestamp()
+
+
+def credit_expiry(value, now):
+    try:
+        if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+            raise ValueError()
+        expiry = credit_datetime(value)
+        if expiry.date() <= now.astimezone(CREDITS_TIMEZONE).date():
+            raise ValueError()
+        return expiry
+    except (ValueError, OverflowError):
+        raise CreditConfigError("invalid expiry") from None
 
 
 def credit_number(value):
@@ -1294,27 +1521,28 @@ def credit_grants(provider_type, data, anchor_at, now):
 
 def credit_provider(provider, provider_type, data, anchor_at, grants, extra, ledger, now):
     spent, partial, spent_by_tool = ledger
-    source = "ledger_partial" if partial else "ledger"
-    if provider_type == "openai":
+    manual = data.get("added_in_widget") is True
+    source = "manual" if manual else "ledger"
+    if provider_type == "openai" and not manual:
         exact = openai_credit_spend(anchor_at, data["anchor"].get("costs_day_baseline"))
         if exact is not None:
-            spent, partial, source = exact, False, "costs_api"
+            spent, partial, source = exact, False, "openai_costs"
     unallocated = spent
     for grant in grants:
         used = min(unallocated, grant["remaining"])
         grant["remaining"] -= used
         unallocated -= used
-    live = [grant for grant in grants if grant["at"] > now]
+    live = grants if manual else [grant for grant in grants if grant["at"] > now]
     synthesized = [grant for grant in grants if grant.get("synthesized")]
     renewal = next((grant for grant in live if "recurs" in grant), None)
-    next_grant = next((grant for grant in live if grant["remaining"] > 0), None)
+    next_grant = next((grant for grant in live if grant["remaining"] > 0 and grant["date"]), None)
     note = data.get("note") or ""
     if not isinstance(note, str):
         raise CreditConfigError("invalid note")
     if partial:
         note = (note + " " if note else "") + "Upper bound: ledger is incomplete or includes usage with unknown cost."
     row = {
-        "id": provider, "type": provider_type, "label": data["label"],
+        "id": provider, "type": provider_type, "label": public_text(data["label"]),
         "remaining": math.fsum(grant["remaining"] for grant in live),
         "granted": math.fsum(grant["amount"] for grant in live
                              if grant.get("synthesized") or grant["anchor_remaining"] > 0),
@@ -1325,12 +1553,13 @@ def credit_provider(provider, provider_type, data, anchor_at, grants, extra, led
         "spent_since_anchor": spent, "spend_source": source, "anchor_at": data["anchor"]["at"],
         "next_expiry": ({"date": next_grant["date"], "amount": next_grant["remaining"]} if next_grant else None),
         "console": data["console"], "stale_days": max(0, int((now - anchor_at) // 86400)), "note": note,
+        "removable": manual,
     }
     if extra is not None:
         row["extra"] = extra
     if isinstance(data.get("org"), str) and data["org"]:
         row["org"] = data["org"]
-    if provider_type == "anthropic":
+    if provider_type == "anthropic" and not manual:
         account = data.get("ledger_account", "anthropic")
         row["account"] = {"anthropic": "kkpk", "anthropic-pho": "pho",
                           "anthropic-mahidol": "mahidol"}.get(account, account)
@@ -1341,6 +1570,28 @@ def credit_provider(provider, provider_type, data, anchor_at, grants, extra, led
         if isinstance(balance, (int, float)) and not isinstance(balance, bool) and math.isfinite(balance):
             row["anchor_balance"] = balance
     return row
+
+
+def manual_credit_grants(data):
+    """Manual readings stay at their anchor balance, including after expiry."""
+    try:
+        balance = credit_number(data["anchor"]["remaining"])
+        raw, = data["grants"]
+        expiry = raw.get("expires")
+        grant = {"name": raw.get("name", "Credit grant"), "date": expiry,
+                 "at": credit_timestamp(expiry) if expiry is not None else math.inf,
+                 "amount": credit_number(raw["amount"]), "remaining": balance,
+                 "anchor_remaining": balance}
+        if "recurs" in raw:
+            recurs = raw["recurs"]
+            if (not isinstance(recurs, dict) or recurs.get("months") != 1
+                    or credit_number(recurs["amount"]) <= 0):
+                raise ValueError()
+            if expiry is not None:
+                grant["recurs"] = recurs
+        return [grant], None
+    except (AttributeError, KeyError, ValueError, TypeError, OverflowError):
+        raise CreditConfigError("invalid manual balance or grant") from None
 
 
 def credits_config_path():
@@ -1356,9 +1607,9 @@ def fetch_credits():
         if not isinstance(providers, dict):
             raise ValueError()
     except FileNotFoundError:
-        return {"providers": []}
+        return {"providers": [], "archived": []}
     except (OSError, UnicodeError, ValueError, TypeError, KeyError):
-        return {"providers": [], "error": "config unreadable"}
+        return {"providers": [], "archived": [], "error": "config unreadable"}
     now = time.time()
     prepared = {}
     errors = {}
@@ -1376,12 +1627,15 @@ def fetch_credits():
                 anchor_at = credit_timestamp(data["anchor"]["at"])
             except (KeyError, ValueError, TypeError, OverflowError):
                 raise CreditConfigError("invalid anchor") from None
-            grants, extra = credit_grants(provider_type, data, anchor_at, now)
+            grants, extra = (manual_credit_grants(data) if data.get("added_in_widget") is True else
+                             credit_grants(provider_type, data, anchor_at, now))
             prepared[provider] = {"type": provider_type, "anchor_at": anchor_at,
                                   "ledger_account": ledger_account, "grants": grants, "extra": extra}
         except Exception as error:
             errors[provider] = str(error) if isinstance(error, CreditConfigError) else "invalid provider"
-    ledger = credit_ledger_spend(prepared)
+    metered = {key: value for key, value in prepared.items()
+               if providers[key].get("added_in_widget") is not True}
+    ledger = credit_ledger_spend(metered) if metered else {}
     result = []
     for provider, data in providers.items():
         provider_type = data.get("type", provider) if isinstance(data, dict) else provider
@@ -1390,18 +1644,177 @@ def fetch_credits():
                 raise CreditConfigError(errors[provider])
             binding = prepared[provider]
             row = credit_provider(provider, binding["type"], data, binding["anchor_at"],
-                                  binding["grants"], binding["extra"], ledger[provider], now)
+                                  binding["grants"], binding["extra"], ledger.get(provider, (0, False, {})), now)
         except Exception as error:
-            row = {"id": provider, "label": provider,
+            row = {"id": provider, "label": public_text(provider),
+                   "removable": isinstance(data, dict) and data.get("added_in_widget") is True,
                    "error": str(error) if isinstance(error, CreditConfigError) else "invalid provider"}
             if isinstance(provider_type, str) and provider_type in ("anthropic", "openai"):
                 row["type"] = provider_type
             if isinstance(data, dict):
                 for field in ("label", "console"):
                     if isinstance(data.get(field), str):
-                        row[field] = data[field]
+                        row[field] = public_text(data[field]) if field == "label" else data[field]
         result.append(row)
-    return {"providers": result, "updated_at": now}
+    archived = config.get("archived_providers", {})
+    return {"providers": result, "updated_at": now,
+            "archived": [{"id": key, "label": public_text(data.get("label")) or public_text(key),
+                          "archived_at": public_text(data.get("archived_at"))}
+                         for key, data in (archived.items() if isinstance(archived, dict) else [])
+                         if isinstance(data, dict)]}
+
+
+def read_credits_config(path):
+    try:
+        # Dropbox placeholders must be rejected before reading/hydrating.
+        if path.stat().st_size == 0:
+            raise CreditConfigOffline("config offline")
+        config = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(config["providers"], dict):
+            raise ValueError()
+    except CreditConfigOffline:
+        raise
+    except FileNotFoundError:
+        raise CreditConfigOffline("config offline") from None
+    except (OSError, UnicodeError, ValueError, TypeError, KeyError, RecursionError):
+        raise CreditConfigError("config unreadable") from None
+    return config
+
+
+def write_credits_config(path, config, now):
+    """Caller holds _credits_config_lock; keep the original daily backup."""
+    today = now.date().isoformat()
+    temp_path = None
+    try:
+        backup = path.with_name(path.name + ".bak-" + today)
+        if not backup.exists():
+            shutil.copy2(path, backup)
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                         prefix=path.name + ".", suffix=".tmp", delete=False) as output:
+            temp_path = Path(output.name)
+            json.dump(config, output, indent=2, ensure_ascii=False)
+            output.write("\n")
+        os.replace(temp_path, path)
+    except (OSError, ValueError, TypeError):
+        raise CreditConfigError("config unwritable") from None
+    finally:
+        if temp_path is not None:
+            try:
+                if temp_path.exists():
+                    # Preserve interrupted output without deleting any file.
+                    failed = temp_path.with_suffix(".failed")
+                    while failed.exists():
+                        failed = failed.with_name(failed.name + ".failed")
+                    temp_path.rename(failed)
+            except OSError:
+                pass
+    with _credits_lock:
+        _costs_cache.update(at=0.0, key=None, spent=None, ttl=0.0)
+
+
+def add_credit_provider(update):
+    provider_type = update.get("type")
+    if provider_type not in ("openai", "anthropic"):
+        raise CreditConfigError("Choose OpenAI or Anthropic.")
+    label = widget_label(update.get("label"), CreditConfigError)
+    try:
+        balance = credit_number(update["balance"])
+        if balance > 100000:
+            raise ValueError()
+    except (KeyError, ValueError, OverflowError):
+        raise CreditConfigError("Balance must be a number between 0 and 100000.") from None
+    org = update.get("org", "")
+    if not isinstance(org, str) or public_text(org) is None:
+        raise CreditConfigError("Organization must be text.")
+    console = update.get("console_url", "https://platform.openai.com" if provider_type == "openai" else
+                         "https://platform.claude.com")
+    try:
+        if not isinstance(console, str) or any(c.isspace() or ord(c) < 32 for c in console):
+            raise ValueError()
+        url = urlparse(console)
+        if (url.scheme != "https" or not url.hostname or url.username is not None
+                or url.password is not None or public_text(console) is None):
+            raise ValueError()
+        url.port
+    except ValueError:
+        raise CreditConfigError("Console URL must be an HTTPS URL.") from None
+    now = datetime.fromtimestamp(time.time(), CREDITS_TIMEZONE).replace(microsecond=0)
+    expiry = credit_expiry(update["expires"], now).isoformat(timespec="seconds") if "expires" in update else None
+    renewal = None
+    if "renews_monthly" in update:
+        if expiry is None:
+            raise CreditConfigError("Set the grant expiry before turning on monthly renewal.")
+        try:
+            renewal = credit_number(update["renews_monthly"])
+            if renewal <= 0:
+                raise ValueError()
+        except (ValueError, OverflowError):
+            raise CreditConfigError("Monthly renewal must be a number greater than zero.") from None
+    path = credits_config_path()
+    with _credits_config_lock:
+        config = read_credits_config(path)
+        archived = config.get("archived_providers", {})
+        if not isinstance(archived, dict):
+            raise CreditConfigError("config unreadable")
+        if any(isinstance(data, dict) and isinstance(data.get("label"), str)
+               and data["label"].casefold() == label.casefold()
+               for data in list(config["providers"].values()) + list(archived.values())):
+            raise CreditConfigError("A provider with that label already exists.")
+        provider = unique_widget_id("app_", label, set(config["providers"]) | set(archived))
+        grant = {"name": label, "amount": balance, "remaining": balance, "expires": expiry}
+        if renewal is not None:
+            grant["recurs"] = {"months": 1, "amount": renewal}
+        data = {"type": provider_type, "label": label, "console": console,
+                "anchor": {"at": now.isoformat(timespec="seconds"), "remaining": balance,
+                           "source": "added in widget"},
+                "grants": [grant], "added_in_widget": True, "ledger_account": "widget:" + provider}
+        if provider_type == "anthropic":
+            data["anchor"]["promo_remaining"] = balance
+        if org:
+            data["org"] = org
+        config["providers"][provider] = data
+        grants, extra = manual_credit_grants(data)
+        row = credit_provider(provider, provider_type, data, now.timestamp(), grants, extra,
+                              (0, False, {}), now.timestamp())
+        write_credits_config(path, config, now)
+        return row
+
+
+def archive_credit_provider(update, restore=False):
+    provider = update.get("id")
+    if not isinstance(provider, str):
+        raise CreditConfigError("Unknown provider.")
+    path = credits_config_path()
+    with _credits_config_lock:
+        config = read_credits_config(path)
+        archived = config.setdefault("archived_providers", {})
+        if not isinstance(archived, dict):
+            raise CreditConfigError("config unreadable")
+        source, target = ((archived, config["providers"]) if restore else (config["providers"], archived))
+        if provider not in source:
+            raise CreditConfigError("Unknown provider.")
+        if provider in target:
+            raise CreditConfigError("Provider already exists in the destination.")
+        data = source[provider]
+        if not isinstance(data, dict):
+            raise CreditConfigError("invalid provider")
+        if not restore and data.get("added_in_widget") is not True:
+            label = public_text(data.get("label")) or public_text(provider) or "This provider"
+            raise CreditConfigError(label + " is used by envoy. Hide it on this Mac instead.")
+        now = datetime.fromtimestamp(time.time(), CREDITS_TIMEZONE).replace(microsecond=0)
+        if restore:
+            index = data.pop("archived_index", len(target))
+            if type(index) is not int or index < 0:
+                index = len(target)
+            data.pop("archived_at", None)
+            items = list(target.items())
+            items.insert(min(index, len(items)), (provider, source.pop(provider)))
+            config["providers"] = dict(items)
+        else:
+            data["archived_at"] = now.isoformat(timespec="seconds")
+            data["archived_index"] = list(source).index(provider)
+            target[provider] = source.pop(provider)
+        write_credits_config(path, config, now)
 
 
 def update_credit_anchor(update):
@@ -1416,37 +1829,15 @@ def update_credit_anchor(update):
         raise CreditConfigError("invalid balance") from None
     path = credits_config_path()
     with _credits_config_lock:
-        try:
-            # Dropbox placeholders must be rejected before reading/hydrating.
-            if path.stat().st_size == 0:
-                raise CreditConfigOffline("config offline")
-            config = json.loads(path.read_text(encoding="utf-8"))
-            providers = config["providers"]
-            if not isinstance(providers, dict):
-                raise ValueError()
-        except CreditConfigOffline:
-            raise
-        except FileNotFoundError:
-            raise CreditConfigOffline("config offline") from None
-        except (OSError, UnicodeError, ValueError, TypeError, KeyError, RecursionError):
-            raise CreditConfigError("config unreadable") from None
+        config = read_credits_config(path)
+        providers = config["providers"]
         provider = update["id"]
         if provider not in providers:
             raise CreditConfigError("unknown provider")
         data = providers[provider]
         now = datetime.fromtimestamp(time.time(), CREDITS_TIMEZONE).replace(microsecond=0)
         today = now.date().isoformat()
-        expiry = None
-        if "expires" in update:
-            try:
-                value = update["expires"]
-                if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
-                    raise ValueError()
-                expiry = credit_datetime(value)
-                if expiry.date() <= now.date():
-                    raise ValueError()
-            except (ValueError, OverflowError):
-                raise CreditConfigError("invalid expiry") from None
+        expiry = credit_expiry(update["expires"], now) if "expires" in update else None
         try:
             provider_type = data.get("type", provider)
             if (provider_type not in ("openai", "anthropic")
@@ -1455,11 +1846,26 @@ def update_credit_anchor(update):
                 raise CreditConfigError("invalid provider")
             anchor = data["anchor"]
             anchor_at = credit_timestamp(anchor["at"])
-            credit_grants(provider_type, data, anchor_at, now.timestamp())
+            if data.get("added_in_widget") is True:
+                manual_credit_grants(data)
+            else:
+                credit_grants(provider_type, data, anchor_at, now.timestamp())
         except (AttributeError, KeyError, ValueError, TypeError, OverflowError) as error:
             if isinstance(error, CreditConfigError):
                 raise
             raise CreditConfigError("invalid provider") from None
+        if data.get("added_in_widget") is True:
+            anchor.update(at=now.isoformat(timespec="seconds"), remaining=balance, source="widget update")
+            if provider_type == "anthropic":
+                anchor["promo_remaining"] = balance
+            data["grants"][0]["remaining"] = balance
+            if expiry is not None:
+                data["grants"][0]["expires"] = expiry.isoformat(timespec="seconds")
+            grants, extra = manual_credit_grants(data)
+            row = credit_provider(provider, provider_type, data, now.timestamp(), grants, extra,
+                                  (0, False, {}), now.timestamp())
+            write_credits_config(path, config, now)
+            return row
         grants = data["grants"]
         latest = max(grants, key=lambda grant: credit_timestamp(grant["expires"]), default=None)
         if expiry is not None and (latest is None or expiry.timestamp() > credit_timestamp(latest["expires"])):
@@ -1490,27 +1896,7 @@ def update_credit_anchor(update):
         else:
             anchor["promo_remaining"] = balance
         anchor.update(at=now.isoformat(timespec="seconds"), source="widget update")
-        temp_path = None
-        try:
-            backup = path.with_name(path.name + ".bak-" + today)
-            if not backup.exists():
-                shutil.copy2(path, backup)
-            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
-                                             prefix=path.name + ".", suffix=".tmp", delete=False) as output:
-                temp_path = Path(output.name)
-                json.dump(config, output, indent=2, ensure_ascii=False)
-                output.write("\n")
-            os.replace(temp_path, path)
-        except (OSError, ValueError, TypeError):
-            raise CreditConfigError("config unwritable") from None
-        finally:
-            if temp_path is not None:
-                try:
-                    temp_path.unlink()
-                except OSError:
-                    pass
-        with _credits_lock:
-            _costs_cache.update(at=0.0, key=None, spent=None, ttl=0.0)
+        write_credits_config(path, config, now)
     return next(row for row in fetch_credits()["providers"] if row["id"] == provider)
 
 
@@ -1593,7 +1979,9 @@ class Handler(BaseHTTPRequestHandler):
         # open: `?dry=1&dry=1` and `?dry=1&x=y` both parse to something else and
         # would have run the real logout from a URL that visibly says dry=1.
         dry = "dry" in parse_qs(parsed.query, keep_blank_values=True)
-        if parsed.path == "/api/credits/anchor":
+        if parsed.path in ("/api/accounts/add", "/api/accounts/remove", "/api/credits/anchor",
+                           "/api/credits/providers", "/api/credits/providers/archive",
+                           "/api/credits/providers/restore"):
             try:
                 length = int(self.headers.get("Content-Length", "0"))
                 if not 0 < length <= 4096:
@@ -1602,14 +1990,27 @@ class Handler(BaseHTTPRequestHandler):
                 if len(body) != length:
                     raise ValueError()
                 update = json.loads(body)
+                if not isinstance(update, dict):
+                    raise ValueError()
             except (ValueError, UnicodeError, OverflowError, RecursionError):
                 self._json(400, {"ok": False, "error": "invalid body"})
                 return
             try:
-                self._json(200, {"ok": True, "provider": update_credit_anchor(update)})
+                result = {"ok": True}
+                if parsed.path == "/api/accounts/add":
+                    result["account"] = add_app_account(update)
+                elif parsed.path == "/api/accounts/remove":
+                    result["moved"] = remove_app_account(update)
+                elif parsed.path == "/api/credits/anchor":
+                    result["provider"] = update_credit_anchor(update)
+                elif parsed.path == "/api/credits/providers":
+                    result["provider"] = add_credit_provider(update)
+                else:
+                    archive_credit_provider(update, restore=parsed.path.endswith("/restore"))
+                self._json(200, result)
             except CreditConfigOffline as error:
                 self._json(409, {"ok": False, "error": str(error)})
-            except CreditConfigError as error:
+            except (CreditConfigError, AccountConfigError) as error:
                 self._json(400, {"ok": False, "error": str(error)})
         elif parsed.path == "/api/quit":
             self._json(200, {"ok": True})

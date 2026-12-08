@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var settingsController: SettingsWindowController?
     var trackingMenu: NSMenu?
     var qaReadySent = false
+    var qaReadinessTimer: Timer?
     var qaWindow: NSWindow?
     var defaultsUpdatePending = false
     var accountsLoaded = false
@@ -65,7 +66,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             accounts = qa.accounts()
             accountsLoaded = true
-            model.creditSnapshot = CreditSnapshot(providers: CreditSamples.providers(), updatedAt: Date())
+            if ["settings-accounts", "add-account-claude", "add-credit", "account-shortname"].contains(qa.open ?? "") {
+                if preferences.defaults.object(forKey: "hiddenAccountIDs") == nil {
+                    preferences.defaults.set(["gemini-personal"], forKey: "hiddenAccountIDs")
+                }
+                let providers = [CreditSamples.providers()[0], CreditSamples.providers()[3]]
+                model.creditSnapshot = CreditSnapshot(providers: providers, updatedAt: Date(), archived: [
+                    ArchivedCreditProvider(id: "archived-work", label: "work", archivedAt: "2026-12-01T00:00:00Z"),
+                ])
+            } else {
+                model.creditSnapshot = CreditSnapshot(providers: CreditSamples.providers(), updatedAt: Date())
+            }
+            if qa.open == "account-shortname", accounts.count >= 2 {
+                preferences.setShortName("WORK", for: accounts[0].id)
+                preferences.setShortName("WORK", for: accounts[1].id)
+            }
             model.refreshing = qa.state == "refreshing"
         }
         model.widgetAction = { [weak self] visible in
@@ -74,6 +89,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.refreshAction = { [weak self] in self?.refreshNow() }
         model.signInAction = { [weak self] in self?.startLogin() }
         model.signOutAction = { [weak self] in self?.confirmSignOut() }
+        model.shortNameWindowAction = { [weak self] window in
+            guard let self, self.qa.enabled, self.qa.open == "account-shortname" else { return }
+            self.qaWindow = window
+        }
+        model.managementAction = { [weak self] change in
+            guard let self else { return String(localized: "Could not reach the local usage server. Please try again.") }
+            switch await self.client.post(change) {
+            case .success:
+                self.refreshCredits(force: true)
+                if self.refreshing { self.refreshPending = true }
+                else { self.refresh() }
+                return nil
+            case let .failure(message): return message
+            }
+        }
         installApplicationMenu()
         NotificationCenter.default.addObserver(self, selector: #selector(defaultsChanged),
                                                name: UserDefaults.didChangeNotification, object: preferences.defaults)
@@ -237,7 +267,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             renderedStatus = nil
         }
         guard let button = statusItem?.button else { return }
-        let content = StatusItemContent(shown: preferences.shown(in: accounts), anyAccounts: !accounts.isEmpty,
+        let content = StatusItemContent(shown: preferences.shown(in: accounts), anyAccounts: !model.visibleAccounts.isEmpty,
                                         shortNames: preferences.effectiveShortNames(in: accounts),
                                         metric: preferences.metric, numbers: preferences.numbers)
         guard content != renderedStatus else { return }
@@ -318,6 +348,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             accounts = accounts.map { var a = $0; if a.state == .ok { a.state = .stale }; return a }
         }
         updateUI()
+        if let menu = trackingMenu { updateAccountMenu(in: menu, force: true) }
         if refreshPending { refreshPending = false; refreshNow() }
     }
     @objc func refreshNow() {

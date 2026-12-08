@@ -88,7 +88,7 @@ private struct MenuBarSettings: View {
 
     private var appearance: NSAppearance { NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua) ?? NSApp.effectiveAppearance }
     private var shownAccounts: [UsageAccount] {
-        if accounts == "all" { return model.accounts }
+        if accounts == "all" { return model.visibleAccounts }
         return [model.primary, accounts == "primarySecondary" ? model.secondary : nil].compactMap { $0 }
     }
     private var title: StatusTitle {
@@ -137,7 +137,7 @@ private struct LayoutSettings: View {
     @AppStorage("creditsWarnDays") private var creditsWarnDays = 7
 
     private var slots: [UsageMetric] { model.barSlots }
-    private var available: [UsageMetric] { UsageMetric.available(in: model.accounts).filter { !slots.contains($0) } }
+    private var available: [UsageMetric] { UsageMetric.available(in: model.visibleAccounts).filter { !slots.contains($0) } }
 
     var body: some View {
         Form {
@@ -222,6 +222,8 @@ private struct AccountsSettings: View {
     let model: AppModel
     @AppStorage("primaryAccount") private var primary = ""
     @AppStorage("secondaryAccount") private var secondary = "none"
+    @State private var saving = false
+    @State private var serverError: String?
 
     private func identity(_ account: UsageAccount) -> String {
         [model.shortNames[account.id], account.label, account.providerName, account.email]
@@ -232,25 +234,79 @@ private struct AccountsSettings: View {
         Form {
             Section {
                 Picker("Primary account", selection: Binding(get: {
-                    model.accounts.contains { $0.id == primary } ? primary : model.primary?.id ?? ""
+                    model.visibleAccounts.contains { $0.id == primary } ? primary : model.primary?.id ?? ""
                 }, set: model.makePrimary)) {
-                    if model.accounts.isEmpty { Text("No accounts").tag("") }
-                    ForEach(model.accounts, id: \.id) { Text(verbatim: identity($0)).tag($0.id) }
-                }.pickerStyle(.menu).disabled(model.accounts.isEmpty)
+                    if model.visibleAccounts.isEmpty { Text("No accounts").tag("") }
+                    ForEach(model.visibleAccounts, id: \.id) { Text(verbatim: identity($0)).tag($0.id) }
+                }.pickerStyle(.menu).disabled(model.visibleAccounts.isEmpty)
                 Picker("Secondary account", selection: Binding(get: {
-                    model.accounts.contains { $0.id == secondary && $0.id != model.primary?.id } ? secondary : "none"
+                    model.visibleAccounts.contains { $0.id == secondary && $0.id != model.primary?.id } ? secondary : "none"
                 }, set: model.setSecondary)) {
                     Text("None").tag("none")
-                    ForEach(model.accounts.filter { $0.id != model.primary?.id }, id: \.id) {
+                    ForEach(model.visibleAccounts.filter { $0.id != model.primary?.id }, id: \.id) {
                         Text(verbatim: identity($0)).tag($0.id)
                     }
-                }.pickerStyle(.menu).disabled(model.accounts.isEmpty)
+                }.pickerStyle(.menu).disabled(model.visibleAccounts.isEmpty)
             }.measureSettingsSection()
-            if !model.accounts.isEmpty {
-                Section {
-                    ForEach(model.accounts, id: \.id) { AccountSettingsRow(account: $0, model: model) }
-                }.measureSettingsSection()
-            }
+            Section {
+                ForEach(Provider.allCases, id: \.self) { provider in
+                    let accounts = model.visibleAccounts.filter { $0.provider == provider }
+                    if let first = accounts.first {
+                        Text(verbatim: first.providerName).font(.subheadline).foregroundStyle(.secondary)
+                        ForEach(accounts, id: \.id) { account in
+                            AccountSettingsRow(account: account, model: model) { confirmRemoval(account) }
+                        }
+                    }
+                }
+                if !model.credits.isEmpty {
+                    Text("API credits").font(.subheadline).foregroundStyle(.secondary)
+                    ForEach(model.credits) { provider in
+                        CreditSettingsRow(provider: provider, model: model) { confirmArchive(provider) }
+                    }
+                }
+                let hiddenCount = model.hiddenAccounts.count + model.hiddenCredits.count
+                if hiddenCount > 0 {
+                    DisclosureGroup(String(localized: "Hidden (\(hiddenCount))")) {
+                        ForEach(model.hiddenAccounts, id: \.id) { account in
+                            AccountSettingsRow(account: account, model: model, hidden: true) { confirmRemoval(account) }
+                        }
+                        ForEach(model.hiddenCredits) { provider in
+                            CreditSettingsRow(provider: provider, model: model, hidden: true) { confirmArchive(provider) }
+                        }
+                    }
+                }
+                if !model.creditSnapshot.archived.isEmpty {
+                    DisclosureGroup(String(localized: "Archived (\(model.creditSnapshot.archived.count))")) {
+                        ForEach(model.creditSnapshot.archived) { provider in
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(verbatim: provider.label)
+                                    Text("Shared by all Macs").font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Button("Restore") { save(.restoreCredit(provider.id)) }
+                                    .accessibilityLabel(Text("Restore \(provider.label)"))
+                            }
+                        }
+                    }
+                }
+                if let serverError {
+                    Text(verbatim: serverError).font(.caption).foregroundStyle(.red).textSelection(.enabled)
+                }
+                HStack {
+                    Menu {
+                        Button("Claude Subscription…") { model.accountSheet = .claude }
+                        Button("Codex…") { model.accountSheet = .codex }
+                        Button("Gemini…") { model.accountSheet = .gemini }
+                        Button("API Credit…") { model.accountSheet = .credit }
+                    } label: { Label("Add Account", systemImage: "plus") }
+                        .menuStyle(.button).buttonStyle(.bordered).fixedSize()
+                        .accessibilityLabel(Text("Add Account"))
+                    if saving { ProgressView().controlSize(.small).accessibilityLabel(Text("Saving…")) }
+                    Spacer(minLength: 0)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            } header: { Text("Accounts").measureSettingsSection() }
+                .disabled(saving).measureSettingsSection()
             Section {
                 Text(verbatim: model.machineLogin?.email ?? String(localized: "Not signed in"))
                     .foregroundStyle(.secondary).textSelection(.enabled)
@@ -269,7 +325,112 @@ private struct AccountsSettings: View {
                     Link("Open Codex usage page", destination: AppURLs.codexSettings)
                 }
             }.measureSettingsSection()
-        }.formStyle(.grouped)
+        }
+        .formStyle(.grouped)
+        .sheet(item: Binding(get: { model.accountSheet }, set: { model.accountSheet = $0 })) { kind in
+            AccountManagementSheet(kind: kind, model: model)
+        }
+    }
+
+    private func confirmRemoval(_ account: UsageAccount) {
+        guard account.removable else { return }
+        let message = account.provider == .claude
+            ? String(localized: "Claude Usage stops showing this account on this Mac. Its token file is moved to the removed folder, not deleted.")
+            : String(localized: "Claude Usage stops showing this account on this Mac. The folder is not changed.")
+        confirm(title: String(localized: "Remove \(account.label)?"),
+                message: message,
+                action: String(localized: "Remove"), request: .removeAccount(account.id))
+    }
+
+    private func confirmArchive(_ provider: CreditProvider) {
+        guard provider.removable == true else { return }
+        confirm(title: String(localized: "Archive \(provider.label)?"),
+                message: String(localized: "This provider is hidden on all three Macs. You can restore it from Archived."),
+                action: String(localized: "Archive"), request: .archiveCredit(provider.id))
+    }
+
+    private func confirm(title: String, message: String, action: String, request: UsageClient.ManagementRequest) {
+        guard let window = NSApp.keyWindow else { return }
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: action)
+        alert.addButton(withTitle: String(localized: "Cancel"))
+        alert.buttons[0].hasDestructiveAction = true
+        alert.buttons[0].keyEquivalent = ""
+        alert.buttons[1].keyEquivalent = "\r"
+        alert.window.defaultButtonCell = alert.buttons[1].cell as? NSButtonCell
+        alert.beginSheetModal(for: window) { response in
+            if response == .alertFirstButtonReturn { save(request) }
+        }
+    }
+
+    private func save(_ request: UsageClient.ManagementRequest) {
+        saving = true
+        serverError = nil
+        Task {
+            serverError = await model.save(request)
+            saving = false
+        }
+    }
+}
+
+@MainActor
+private struct AccountRowActions: View {
+    let label: String
+    let hidden: Bool
+    let removable: Bool
+    var credit = false
+    let show: () -> Void
+    let hide: () -> Void
+    let remove: () -> Void
+    var editShortName: (() -> Void)?
+    var copyRenewal: (() -> Void)?
+
+    var body: some View {
+        Menu {
+            Button(hidden ? String(localized: "Show in Menu") : String(localized: "Hide from Menu"),
+                   action: hidden ? show : hide)
+            if let editShortName { Button("Short Name…", action: editShortName) }
+            if let copyRenewal { Button("Copy renewal command", action: copyRenewal) }
+            if removable {
+                Button(credit ? String(localized: "Archive…") : String(localized: "Remove…"),
+                       role: .destructive, action: remove)
+            }
+        } label: { Image(systemName: "ellipsis.circle") }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .accessibilityLabel(Text("More actions for \(label)"))
+    }
+}
+
+@MainActor
+private struct CreditSettingsRow: View {
+    let provider: CreditProvider
+    let model: AppModel
+    var hidden = false
+    let remove: () -> Void
+
+    private var presentation: CreditCardPresentation { CreditCardPresentation(provider, now: Date()) }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: provider.type == "openai" ? "sparkles" : "creditcard")
+                .font(.title2).foregroundStyle(.secondary).frame(width: 32, height: 32).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: provider.label).fontWeight(.semibold).lineLimit(1)
+                Text(verbatim: presentation.balanceSummary).font(.caption).foregroundStyle(.secondary)
+                    .lineLimit(1).truncationMode(.middle).help(presentation.balanceSummary)
+                Text("Shared by all Macs").font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 4)
+            Circle().fill(provider.hasBalance ? Color.green : Color.orange)
+                .frame(width: 6, height: 6).accessibilityHidden(true)
+            Text(provider.hasBalance ? String(localized: "Up to date") : String(localized: "Error")).font(.caption)
+            AccountRowActions(label: provider.label, hidden: hidden, removable: provider.removable == true, credit: true,
+                              show: { model.setHidden(false, creditID: provider.id) },
+                              hide: { model.setHidden(true, creditID: provider.id) }, remove: remove)
+        }.accessibilityElement(children: .contain)
     }
 }
 
@@ -277,14 +438,19 @@ private struct AccountsSettings: View {
 private struct AccountSettingsRow: View {
     let account: UsageAccount
     let model: AppModel
-    private var automaticName: String { accountTags(model.accounts)[account.id] ?? "?" }
-    private var duplicate: UsageAccount? {
-        model.accounts.first { $0.id != account.id && model.shortNames[$0.id] == model.shortNames[account.id] }
+    var hidden = false
+    let remove: () -> Void
+    private var origin: String {
+        switch account.origin {
+        case "app": String(localized: "Added in Claude Usage")
+        case "this_mac": String(localized: "This Mac's login")
+        default: String(localized: "From envoy")
+        }
     }
-    private var suggestions: [String] {
-        var values = [account.label, account.label.uppercased(), String(account.label.prefix(2)).uppercased()]
-        if account.isBridgeAccount { values.append(account.provider.tagPrefix + account.label.uppercased()) }
-        return values
+    private var detail: String {
+        if let email = account.email, !email.isEmpty { return email }
+        if account.provider == .gemini, let date = account.expiresAt { return String(localized: "Plan ends \(date)") }
+        return account.plan ?? account.providerName
     }
     private var status: String {
         switch account.state {
@@ -311,72 +477,93 @@ private struct AccountSettingsRow: View {
         return "scripts/add-account.sh " + argument
     }
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Image(nsImage: accountAvatar(account, size: 32)).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: account.label).fontWeight(.semibold).lineLimit(1)
-                    Text(verbatim: account.email ?? "").font(.caption).foregroundStyle(.secondary)
-                        .lineLimit(1).truncationMode(.middle)
-                    if account.provider == .gemini, let date = account.expiresAt {
-                        Text("Plan ends \(date)").font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                Spacer(minLength: 4)
-                HStack(spacing: 4) {
-                    Circle().fill(statusColor).frame(width: 6, height: 6).accessibilityHidden(true)
-                    Text(status).font(.caption)
-                }
+        HStack(spacing: 8) {
+            Image(nsImage: accountAvatar(account, size: 32)).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: account.label).fontWeight(.semibold).lineLimit(1)
+                Text(verbatim: detail).font(.caption).foregroundStyle(.secondary)
+                    .lineLimit(1).truncationMode(.middle).help(detail)
+                Text(verbatim: origin).font(.caption).foregroundStyle(.secondary)
             }
-            HStack(alignment: .top, spacing: 8) {
-                Text("Short name").padding(.top, 3)
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 4) {
-                        // An explicit prompt plus hidden label keeps the automatic tag inside
-                        // the field as placeholder text; a grouped Form otherwise shows the title as a row label.
-                        TextField(text: Binding(get: {
-                            model.customShortName(for: account.id)
-                        }, set: { model.setShortName($0, for: account.id) }), prompt: Text(verbatim: automaticName)) {
-                            Text("Short name for \(account.label)")
+            Spacer(minLength: 4)
+            HStack(spacing: 4) {
+                Circle().fill(statusColor).frame(width: 6, height: 6).accessibilityHidden(true)
+                Text(status).font(.caption)
+            }
+            AccountRowActions(label: account.label, hidden: hidden, removable: account.removable,
+                              show: { model.setHidden(false, accountID: account.id) },
+                              hide: { model.setHidden(true, accountID: account.id) }, remove: remove,
+                              editShortName: { model.shortNameAccountID = account.id },
+                              copyRenewal: account.state == .tokenRejected ? { copyRenewal() } : nil)
+        }
+        .accessibilityElement(children: .contain)
+        .popover(isPresented: Binding(get: { model.shortNameAccountID == account.id }, set: { presented in
+            if presented { model.shortNameAccountID = account.id }
+            else if model.shortNameAccountID == account.id { model.shortNameAccountID = nil }
+        }), arrowEdge: .trailing) {
+            AccountShortNamePopover(account: account, model: model)
+        }
+    }
+
+    private func copyRenewal() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(renewal, forType: .string)
+    }
+}
+
+@MainActor
+private struct AccountShortNamePopover: View {
+    let account: UsageAccount
+    let model: AppModel
+    @FocusState private var fieldFocused: Bool
+
+    private var automaticName: String { accountTags(model.accounts)[account.id] ?? "?" }
+    private var duplicate: UsageAccount? {
+        model.accounts.first { $0.id != account.id && model.shortNames[$0.id] == model.shortNames[account.id] }
+    }
+    private var suggestions: [String] {
+        var values = [account.label, account.label.uppercased(), String(account.label.prefix(2)).uppercased()]
+        if account.isBridgeAccount { values.append(account.provider.tagPrefix + account.label.uppercased()) }
+        return values
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Short name for \(account.label)").font(.headline)
+            HStack(spacing: 4) {
+                TextField(text: Binding(get: {
+                    model.customShortName(for: account.id)
+                }, set: { model.setShortName($0, for: account.id) }), prompt: Text(verbatim: automaticName)) {
+                    Text("Short name for \(account.label)")
+                }
+                .labelsHidden().textFieldStyle(.roundedBorder).multilineTextAlignment(.leading)
+                .frame(width: 100).focused($fieldFocused)
+                .accessibilityLabel(Text("Short name for \(account.label)"))
+                Menu {
+                    Button("Automatic (\(automaticName))") { model.setShortName("", for: account.id) }
+                    ForEach(Array(suggestions.enumerated()), id: \.offset) { _, suggestion in
+                        Button { model.setShortName(suggestion, for: account.id) } label: {
+                            Text(verbatim: suggestion)
                         }
-                        .labelsHidden()
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 72)
-                        .accessibilityLabel(Text("Short name for \(account.label)"))
-                        Menu {
-                            Button("Automatic (\(automaticName))") { model.setShortName("", for: account.id) }
-                            ForEach(Array(suggestions.enumerated()), id: \.offset) { _, suggestion in
-                                Button { model.setShortName(suggestion, for: account.id) } label: {
-                                    Text(verbatim: suggestion)
-                                }
-                            }
-                        } label: {
-                            Image(systemName: "chevron.down")
-                        }
-                        .menuStyle(.borderlessButton)
-                        .menuIndicator(.hidden)
-                        .fixedSize()
-                        .accessibilityLabel(Text("Short name suggestions for \(account.label)"))
                     }
-                    if let duplicate {
-                        Text("Same as \(duplicate.label)").font(.caption)
-                            .foregroundStyle(Color(nsColor: .systemOrange))
-                    }
-                }
+                } label: { Image(systemName: "chevron.down") }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    .accessibilityLabel(Text("Short name suggestions for \(account.label)"))
             }
-            if account.state == .tokenRejected {
-                HStack(alignment: .top, spacing: 8) {
-                    Text(verbatim: renewal).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
-                    Spacer(minLength: 0)
-                    Button {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(renewal, forType: .string)
-                    } label: { Image(systemName: "doc.on.doc") }
-                    .accessibilityLabel(Text("Copy renewal command"))
-                    .help("Copy renewal command")
-                }
+            if let duplicate {
+                Text("Same as \(duplicate.label)").font(.caption).foregroundStyle(Color(nsColor: .systemOrange))
             }
-        }.accessibilityElement(children: .contain)
+            HStack {
+                Spacer()
+                Button("Done") { model.shortNameAccountID = nil }.keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(16).frame(width: 280)
+        .onAppear { fieldFocused = true }
+        .onExitCommand { model.shortNameAccountID = nil }
+        .background {
+            if model.isQA { QAWindowReader(onWindow: model.shortNameWindowAction).frame(width: 0, height: 0) }
+        }
     }
 }
 

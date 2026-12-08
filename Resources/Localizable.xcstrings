@@ -133,6 +133,17 @@
         }
       }
     },
+    "API Credit…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "API Credit…"
+          }
+        }
+      }
+    },
     "API credits": {
       "extractionState": "manual",
       "localizations": {
@@ -166,6 +177,72 @@
         }
       }
     },
+    "Add API Credit Provider": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add API Credit Provider"
+          }
+        }
+      }
+    },
+    "Add Account": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Account"
+          }
+        }
+      }
+    },
+    "Add Claude Subscription": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Claude Subscription"
+          }
+        }
+      }
+    },
+    "Add Codex Account": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Codex Account"
+          }
+        }
+      }
+    },
+    "Add Gemini Account": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Gemini Account"
+          }
+        }
+      }
+    },
+    "Added in Claude Usage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Added in Claude Usage"
+          }
+        }
+      }
+    },
     "All accounts": {
       "extractionState": "manual",
       "localizations": {
@@ -184,6 +261,61 @@
           "stringUnit": {
             "state": "translated",
             "value": "Allow Claude Usage in Login Items to launch it at login."
+          }
+        }
+      }
+    },
+    "Anthropic": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anthropic"
+          }
+        }
+      }
+    },
+    "Archive": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archive"
+          }
+        }
+      }
+    },
+    "Archive %@?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archive %@?"
+          }
+        }
+      }
+    },
+    "Archived (%lld)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archived (%lld)"
+          }
+        }
+      }
+    },
+    "Archive…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archive…"
           }
         }
       }
@@ -221,6 +353,17 @@
         }
       }
     },
+    "Billing console URL": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Billing console URL"
+          }
+        }
+      }
+    },
     "Business": {
       "extractionState": "manual",
       "localizations": {
@@ -239,6 +382,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Cancel"
+          }
+        }
+      }
+    },
+    "Check the highlighted fields and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check the highlighted fields and try again."
           }
         }
       }
@@ -265,6 +419,94 @@
         }
       }
     },
+    "Choose": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose"
+          }
+        }
+      }
+    },
+    "Choose a date after today.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a date after today."
+          }
+        }
+      }
+    },
+    "Choose account folder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose account folder"
+          }
+        }
+      }
+    },
+    "Choose an account folder.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose an account folder."
+          }
+        }
+      }
+    },
+    "Choose the Codex home folder containing auth.json.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose the Codex home folder containing auth.json."
+          }
+        }
+      }
+    },
+    "Choose the home folder with the .gemini/antigravity-cli sign-in.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose the home folder with the .gemini/antigravity-cli sign-in."
+          }
+        }
+      }
+    },
+    "Choose…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose…"
+          }
+        }
+      }
+    },
+    "Claude Subscription…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude Subscription…"
+          }
+        }
+      }
+    },
     "Claude Usage": {
       "extractionState": "manual",
       "localizations": {
@@ -287,6 +529,28 @@
         }
       }
     },
+    "Claude Usage stops showing this account on this Mac. Its token file is moved to the removed folder, not deleted.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude Usage stops showing this account on this Mac. Its token file is moved to the removed folder, not deleted."
+          }
+        }
+      }
+    },
+    "Claude Usage stops showing this account on this Mac. The folder is not changed.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude Usage stops showing this account on this Mac. The folder is not changed."
+          }
+        }
+      }
+    },
     "Close": {
       "extractionState": "manual",
       "localizations": {
@@ -294,6 +558,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Close"
+          }
+        }
+      }
+    },
+    "Codex…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Codex…"
           }
         }
       }
@@ -316,6 +591,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Could not reach the local usage server. Please try again."
+          }
+        }
+      }
+    },
+    "Could not save this change. Please try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not save this change. Please try again."
           }
         }
       }
@@ -430,6 +716,17 @@
         }
       }
     },
+    "Done": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Done"
+          }
+        }
+      }
+    },
     "Edu": {
       "extractionState": "manual",
       "localizations": {
@@ -448,6 +745,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Enter a number from 0 to 100000."
+          }
+        }
+      }
+    },
+    "Enter a token that starts with sk-ant-oat01-.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a token that starts with sk-ant-oat01-."
+          }
+        }
+      }
+    },
+    "Enter an HTTPS billing console URL.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter an HTTPS billing console URL."
           }
         }
       }
@@ -496,6 +815,28 @@
         }
       }
     },
+    "Expiry date": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expiry date"
+          }
+        }
+      }
+    },
+    "Folder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Folder"
+          }
+        }
+      }
+    },
     "Free": {
       "extractionState": "manual",
       "localizations": {
@@ -507,6 +848,28 @@
         }
       }
     },
+    "From envoy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "From envoy"
+          }
+        }
+      }
+    },
+    "Gemini…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gemini…"
+          }
+        }
+      }
+    },
     "General": {
       "extractionState": "manual",
       "localizations": {
@@ -514,6 +877,39 @@
           "stringUnit": {
             "state": "translated",
             "value": "General"
+          }
+        }
+      }
+    },
+    "Grant expires": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Grant expires"
+          }
+        }
+      }
+    },
+    "Hidden (%lld)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hidden (%lld)"
+          }
+        }
+      }
+    },
+    "Hide from Menu": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide from Menu"
           }
         }
       }
@@ -536,6 +932,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Keep icon in the menu bar"
+          }
+        }
+      }
+    },
+    "Label": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Label"
           }
         }
       }
@@ -595,6 +1002,28 @@
         }
       }
     },
+    "Monthly amount (USD)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Monthly amount (USD)"
+          }
+        }
+      }
+    },
+    "More actions for %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "More actions for %@"
+          }
+        }
+      }
+    },
     "Most used": {
       "extractionState": "manual",
       "localizations": {
@@ -606,6 +1035,17 @@
         }
       }
     },
+    "Needs an expiry date": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Needs an expiry date"
+          }
+        }
+      }
+    },
     "No accounts": {
       "extractionState": "manual",
       "localizations": {
@@ -613,6 +1053,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "No accounts"
+          }
+        }
+      }
+    },
+    "No folder chosen": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No folder chosen"
           }
         }
       }
@@ -749,6 +1200,39 @@
         }
       }
     },
+    "OpenAI": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenAI"
+          }
+        }
+      }
+    },
+    "Organization (optional)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Organization (optional)"
+          }
+        }
+      }
+    },
+    "Plan ends %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plan ends %@"
+          }
+        }
+      }
+    },
     "Plus": {
       "extractionState": "manual",
       "localizations": {
@@ -804,6 +1288,17 @@
         }
       }
     },
+    "Provider": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Provider"
+          }
+        }
+      }
+    },
     "Quit Claude Usage": {
       "extractionState": "manual",
       "localizations": {
@@ -833,6 +1328,50 @@
           "stringUnit": {
             "state": "translated",
             "value": "Refreshing…"
+          }
+        }
+      }
+    },
+    "Remove": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove"
+          }
+        }
+      }
+    },
+    "Remove %@?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove %@?"
+          }
+        }
+      }
+    },
+    "Remove…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove…"
+          }
+        }
+      }
+    },
+    "Renews monthly": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Renews monthly"
           }
         }
       }
@@ -881,6 +1420,39 @@
         }
       }
     },
+    "Restore": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore"
+          }
+        }
+      }
+    },
+    "Restore %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore %@"
+          }
+        }
+      }
+    },
+    "Run claude setup-token in Terminal, then paste the token that starts with sk-ant-oat01-.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Run claude setup-token in Terminal, then paste the token that starts with sk-ant-oat01-."
+          }
+        }
+      }
+    },
     "Same as %@": {
       "extractionState": "manual",
       "localizations": {
@@ -899,6 +1471,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Save"
+          }
+        }
+      }
+    },
+    "Saving…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saving…"
           }
         }
       }
@@ -969,6 +1552,28 @@
         }
       }
     },
+    "Shared by all Macs": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shared by all Macs"
+          }
+        }
+      }
+    },
+    "Short Name…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Short Name…"
+          }
+        }
+      }
+    },
     "Short name": {
       "extractionState": "manual",
       "localizations": {
@@ -1013,6 +1618,17 @@
         }
       }
     },
+    "Show %@ in Menu": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show %@ in Menu"
+          }
+        }
+      }
+    },
     "Show API credits": {
       "extractionState": "manual",
       "localizations": {
@@ -1042,6 +1658,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Show Widget on Desktop"
+          }
+        }
+      }
+    },
+    "Show in Menu": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show in Menu"
           }
         }
       }
@@ -1156,6 +1783,28 @@
         }
       }
     },
+    "Source: OpenAI costs API": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Source: OpenAI costs API"
+          }
+        }
+      }
+    },
+    "Source: manual balance": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Source: manual balance"
+          }
+        }
+      }
+    },
     "Stale": {
       "extractionState": "manual",
       "localizations": {
@@ -1211,6 +1860,28 @@
         }
       }
     },
+    "This Mac's login": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Mac's login"
+          }
+        }
+      }
+    },
+    "This provider is hidden on all three Macs. You can restore it from Archived.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This provider is hidden on all three Macs. You can restore it from Archived."
+          }
+        }
+      }
+    },
     "This signs out %@. The claude CLI on this Mac will need a fresh login.": {
       "extractionState": "manual",
       "localizations": {
@@ -1229,6 +1900,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Tip: click Claw'd's legs to tuck the widget into the menu bar."
+          }
+        }
+      }
+    },
+    "Token": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Token"
           }
         }
       }
@@ -1339,6 +2021,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Use %@ as Secondary"
+          }
+        }
+      }
+    },
+    "Use 1–24 letters, numbers, spaces, periods, underscores or hyphens.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use 1–24 letters, numbers, spaces, periods, underscores or hyphens."
           }
         }
       }

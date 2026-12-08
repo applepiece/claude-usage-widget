@@ -24,6 +24,8 @@ public struct Preferences {
         defaults.set(true, forKey: "accountsV2Migrated")
     }
     public var primaryID: String? { defaults.string(forKey: "primaryAccount") }
+    public var hiddenAccountIDs: Set<String> { Set(defaults.stringArray(forKey: "hiddenAccountIDs") ?? []) }
+    public var hiddenCreditIDs: Set<String> { Set(defaults.stringArray(forKey: "hiddenCreditIDs") ?? []) }
     public var secondaryID: String { defaults.string(forKey: "secondaryAccount") ?? "none" }
     public var accounts: BarAccounts { BarAccounts(rawValue: defaults.string(forKey: "barAccounts") ?? "") ?? .primary }
     public var metric: BarMetric { BarMetric(rawValue: defaults.string(forKey: "barMetric") ?? "") ?? .max }
@@ -73,7 +75,8 @@ public struct Preferences {
     public var twoWidgets: Bool { defaults.string(forKey: "widgetAccounts") == "primarySecondary" }
     public var shortNames: [String: String] { defaults.dictionary(forKey: "accountShortNames") as? [String: String] ?? [:] }
     public var accountMenuState: AccountMenuState {
-        AccountMenuState(slots: barSlots, primaryID: primaryID, secondaryID: secondaryID, shortNames: shortNames)
+        AccountMenuState(slots: barSlots, primaryID: primaryID, secondaryID: secondaryID, shortNames: shortNames,
+                         hiddenIDs: hiddenAccountIDs)
     }
 
     public func effectiveShortNames(in accounts: [UsageAccount]) -> [String: String] {
@@ -89,18 +92,50 @@ public struct Preferences {
     }
 
     public func primary(in accounts: [UsageAccount]) -> UsageAccount? {
-        accounts.first { $0.id == primaryID } ?? accounts.first { $0.machineLogin } ?? accounts.first
+        AccountVisibility(accounts: accounts, hiddenIDs: hiddenAccountIDs, primaryID: primaryID).primary
     }
     public func secondary(in accounts: [UsageAccount]) -> UsageAccount? {
-        accounts.first { $0.id == secondaryID && $0.id != primary(in: accounts)?.id }
+        visibleAccounts(in: accounts).first { $0.id == secondaryID && $0.id != primary(in: accounts)?.id }
     }
     public func shown(in accounts: [UsageAccount]) -> [UsageAccount] {
-        if self.accounts == .all { return accounts }
+        if self.accounts == .all { return visibleAccounts(in: accounts) }
         return [primary(in: accounts), self.accounts == .primarySecondary ? secondary(in: accounts) : nil].compactMap { $0 }
     }
 
+    public func visibleAccounts(in accounts: [UsageAccount]) -> [UsageAccount] {
+        AccountVisibility(accounts: accounts, hiddenIDs: hiddenAccountIDs).visible
+    }
+
+    public func setHidden(_ hidden: Bool, accountID: String, in accounts: [UsageAccount]) {
+        let wasPrimary = primary(in: accounts)?.id == accountID
+        var ids = hiddenAccountIDs
+        if hidden { ids.insert(accountID) } else { ids.remove(accountID) }
+        defaults.set(ids.sorted(), forKey: "hiddenAccountIDs")
+        if hidden && wasPrimary {
+            defaults.set(visibleAccounts(in: accounts).first?.id ?? "", forKey: "primaryAccount")
+        }
+        if hidden && secondaryID == accountID { defaults.set("none", forKey: "secondaryAccount") }
+    }
+
+    public func setHidden(_ hidden: Bool, creditID: String) {
+        var ids = hiddenCreditIDs
+        if hidden { ids.insert(creditID) } else { ids.remove(creditID) }
+        defaults.set(ids.sorted(), forKey: "hiddenCreditIDs")
+    }
+
+    public func removeAccount(_ id: String) {
+        var hidden = hiddenAccountIDs
+        hidden.remove(id)
+        defaults.set(hidden.sorted(), forKey: "hiddenAccountIDs")
+        var names = shortNames
+        names.removeValue(forKey: id)
+        defaults.set(names, forKey: "accountShortNames")
+        if primaryID == id { defaults.removeObject(forKey: "primaryAccount") }
+        if secondaryID == id { defaults.removeObject(forKey: "secondaryAccount") }
+    }
+
     public func makePrimary(_ id: String, in accounts: [UsageAccount]) {
-        guard accounts.contains(where: { $0.id == id }) else { return }
+        guard visibleAccounts(in: accounts).contains(where: { $0.id == id }) else { return }
         let old = primary(in: accounts)?.id
         if secondaryID == id { defaults.set(old ?? "none", forKey: "secondaryAccount") }
         defaults.set(id, forKey: "primaryAccount")
@@ -108,7 +143,7 @@ public struct Preferences {
 
     public func setSecondary(_ id: String, in accounts: [UsageAccount]) {
         guard id != primary(in: accounts)?.id,
-              id == "none" || accounts.contains(where: { $0.id == id }) else { return }
+              id == "none" || visibleAccounts(in: accounts).contains(where: { $0.id == id }) else { return }
         defaults.set(id, forKey: "secondaryAccount")
     }
 }

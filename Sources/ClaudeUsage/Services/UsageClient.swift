@@ -16,6 +16,30 @@ enum AppURLs {
 struct UsageClient: Sendable {
     struct Ping: Decodable, Sendable { let version: String? }
     enum CreditAnchorResult: Sendable { case success, failure(String) }
+    enum ManagementRequest: Sendable {
+        case addAccount(AccountDraft), removeAccount(String)
+        case addCredit(CreditProviderDraft), archiveCredit(String), restoreCredit(String)
+
+        var route: String {
+            switch self {
+            case .addAccount: "accounts/add"
+            case .removeAccount: "accounts/remove"
+            case .addCredit: "credits/providers"
+            case .archiveCredit: "credits/providers/archive"
+            case .restoreCredit: "credits/providers/restore"
+            }
+        }
+
+        func body() throws -> Data {
+            switch self {
+            case let .addAccount(draft): try draft.jsonBody()
+            case let .addCredit(draft): try draft.jsonBody()
+            case let .removeAccount(id), let .archiveCredit(id), let .restoreCredit(id):
+                try JSONEncoder().encode(["id": id])
+            }
+        }
+    }
+
     private struct CreditAnchorResponse: Decodable { let ok: Bool; let error: String? }
     private static let logger = Logger(subsystem: "com.heng.claude-usage-widget", category: "HTTP")
     let session: URLSession
@@ -81,6 +105,28 @@ struct UsageClient: Sendable {
             return .failure(result?.error ?? String(localized: "Could not update the balance. Please try again."))
         } catch {
             Self.logger.error("Credit balance update failed: \(error.localizedDescription, privacy: .public)")
+            return .failure(String(localized: "Could not reach the local usage server. Please try again."))
+        }
+    }
+
+    func post(_ change: ManagementRequest) async -> CreditAnchorResult {
+        var request = URLRequest(url: AppURLs.server.appendingPathComponent("api/" + change.route))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 100
+        request.setValue("1", forHTTPHeaderField: "X-Widget")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        do {
+            request.httpBody = try change.body()
+            let (data, response) = try await session.data(for: request)
+            let result = try? JSONDecoder().decode(AccountManagementResponse.self, from: data)
+            if (response as? HTTPURLResponse)?.statusCode == 200, result?.ok == true { return .success }
+            var message = result?.error ?? String(localized: "Could not save this change. Please try again.")
+            if case let .addAccount(draft) = change { message = draft.redactingToken(in: message) }
+            return .failure(message)
+        } catch is DraftValidationError {
+            return .failure(String(localized: "Check the highlighted fields and try again."))
+        } catch {
+            // Neither the request nor server error is logged: either may contain a token.
             return .failure(String(localized: "Could not reach the local usage server. Please try again."))
         }
     }

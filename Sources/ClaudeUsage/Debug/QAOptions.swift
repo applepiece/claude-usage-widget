@@ -1,4 +1,5 @@
 import Cocoa
+import SwiftUI
 import UsageKit
 
 struct QAOptions {
@@ -39,7 +40,7 @@ struct QAOptions {
                 if let names = try? JSONDecoder().decode([String: String].self, from: Data(value.utf8)) {
                     defaults.set(names, forKey: key)
                 }
-            } else if key == "barSlots" {
+            } else if ["barSlots", "hiddenAccountIDs", "hiddenCreditIDs"].contains(key) {
                 defaults.set(value.components(separatedBy: ",").map {
                     $0.trimmingCharacters(in: .whitespacesAndNewlines)
                 }, forKey: key)
@@ -53,6 +54,14 @@ struct QAOptions {
 
     @MainActor func accounts() -> [UsageAccount] {
         var accounts = sampleAccounts()
+        if ["settings-accounts", "add-account-claude", "add-credit", "account-shortname"].contains(open ?? "") {
+            accounts = [accounts[0], accounts[1], accounts[3], accounts[5]]
+            accounts[0].origin = "this_mac"
+            accounts[1].origin = "envoy"
+            accounts[2].origin = "app"
+            accounts[2].removable = true
+            accounts[3].origin = "envoy"
+        }
         switch state {
         case "signedout": return []
         case "single": return Array(accounts.prefix(1))
@@ -111,12 +120,16 @@ extension AppDelegate {
             case "settings-general": tab = .general
             case "settings-menubar": tab = .menuBar
             case "settings-layout": tab = .layout
-            case "settings-accounts": tab = .accounts
+            case "settings-accounts", "add-account-claude", "add-credit", "account-shortname": tab = .accounts
             case "settings-about": tab = .about
             default: return
             }
             showSettings(tab: tab)
-            let ready = Timer(timeInterval: 0.25, target: self, selector: #selector(announceQAReady), userInfo: nil, repeats: false)
+            if kind == "add-account-claude" { model.accountSheet = .claude }
+            if kind == "add-credit" { model.accountSheet = .credit }
+            if kind == "account-shortname" { model.shortNameAccountID = model.visibleAccounts.first?.id }
+            let ready = Timer(timeInterval: 0.25, target: self, selector: #selector(announceQAReady), userInfo: nil, repeats: true)
+            qaReadinessTimer = ready
             RunLoop.main.add(ready, forMode: .common)
         }
     }
@@ -126,16 +139,24 @@ extension AppDelegate {
         let visible: Bool
         switch kind {
         case "menu": visible = trackingMenu != nil
-        case "credits-card", "credits-update": visible = qaWindow?.isVisible == true
+        case "credits-card", "credits-update", "account-shortname": visible = qaWindow?.isVisible == true
+        case "add-account-claude", "add-credit": visible = settingsController?.window?.attachedSheet?.isVisible == true
         default: visible = settingsController?.window?.isVisible == true
         }
         guard visible else { return }
         qaReadySent = true
+        qaReadinessTimer?.invalidate()
+        qaReadinessTimer = nil
         // Screen capture needs a TCC grant; render the QA window offscreen instead.
+        let settingsWindow = settingsController?.window
+        let snapshotWindow = qaWindow ?? settingsWindow?.attachedSheet ?? settingsWindow
         if let path = ProcessInfo.processInfo.environment["CLAUDE_USAGE_QA_SNAPSHOT"],
-           let view = qaWindow?.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
-            view.cacheDisplay(in: view.bounds, to: rep)
-            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+           let view = snapshotWindow?.contentView {
+            view.layoutSubtreeIfNeeded()
+            if let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+                view.cacheDisplay(in: view.bounds, to: rep)
+                try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+            }
         }
         // Write directly to the stdout file descriptor, without a stdio buffer.
         // QA-READY is a machine protocol; operational diagnostics use os.Logger.
@@ -181,5 +202,29 @@ extension AppDelegate {
         window.makeKeyAndOrderFront(nil)
         let ready = Timer(timeInterval: 0.15, target: self, selector: #selector(announceQAReady), userInfo: nil, repeats: false)
         RunLoop.main.add(ready, forMode: .common)
+    }
+}
+
+/// Reports the actual SwiftUI popover window so QA snapshots include its content.
+@MainActor
+struct QAWindowReader: NSViewRepresentable {
+    let onWindow: (NSWindow) -> Void
+
+    func makeNSView(context: Context) -> NSView {
+        let view = WindowView()
+        view.onWindow = onWindow
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        (view as? WindowView)?.onWindow = onWindow
+    }
+
+    private final class WindowView: NSView {
+        var onWindow: (NSWindow) -> Void = { _ in }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let window { onWindow(window) }
+        }
     }
 }

@@ -17,4 +17,5 @@ public struct AccountMenuState: Equatable, Sendable {
     let primaryID: String?
     let secondaryID: String
     let shortNames: [String: String]
+    let hiddenIDs: Set<String>
 }

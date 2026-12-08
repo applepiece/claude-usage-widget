@@ -5,10 +5,28 @@ public struct CreditsResponse: Decodable, Sendable {
     // A missing config returns only an empty providers array.
     public let updatedAt: Double?
     public let error: String?
+    public let archived: [ArchivedCreditProvider]?
 
     enum CodingKeys: String, CodingKey {
-        case providers, error
+        case providers, error, archived
         case updatedAt = "updated_at"
+    }
+}
+
+public struct ArchivedCreditProvider: Decodable, Sendable, Identifiable {
+    public let id: String
+    public let label: String
+    public let archivedAt: String?
+
+    public init(id: String, label: String, archivedAt: String? = nil) {
+        self.id = id
+        self.label = label
+        self.archivedAt = archivedAt
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, label
+        case archivedAt = "archived_at"
     }
 }
 
@@ -16,6 +34,8 @@ public enum CreditSpendSource: String, Decodable, Sendable {
     case costsAPI = "costs_api"
     case ledger
     case ledgerPartial = "ledger_partial"
+    case openAICosts = "openai_costs"
+    case manual
 }
 
 public struct CreditExpiry: Decodable, Sendable {
@@ -50,6 +70,7 @@ public struct CreditProvider: Decodable, Sendable, Identifiable {
     public let estimated: Bool?
     public let estimatedSince: String?
     public let renews: CreditExpiry?
+    public let removable: Bool?
 
     public init(id: String, type: String? = nil, label: String, remaining: Double, granted: Double,
                 spentSinceAnchor: Double = 0, spendSource: CreditSpendSource = .ledger,
@@ -57,7 +78,7 @@ public struct CreditProvider: Decodable, Sendable, Identifiable {
                 staleDays: Int = 0, note: String? = nil, extra: Double? = nil, error: String? = nil,
                 org: String? = nil, account: String? = nil, anchorBalance: Double? = nil,
                 spentByTool: [String: Double]? = nil, estimated: Bool? = nil,
-                estimatedSince: String? = nil, renews: CreditExpiry? = nil) {
+                estimatedSince: String? = nil, renews: CreditExpiry? = nil, removable: Bool? = nil) {
         self.id = id
         self.type = type
         self.label = label
@@ -79,10 +100,11 @@ public struct CreditProvider: Decodable, Sendable, Identifiable {
         self.estimated = estimated
         self.estimatedSince = estimatedSince
         self.renews = renews
+        self.removable = removable
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, type, label, remaining, granted, console, note, extra, error, org, account, estimated, renews
+        case id, type, label, remaining, granted, console, note, extra, error, org, account, estimated, renews, removable
         case estimatedSince = "estimated_since"
         case spentSinceAnchor = "spent_since_anchor"
         case spendSource = "spend_source"
@@ -124,7 +146,7 @@ public enum CreditSamples {
                            org: "user.sample-a · Example Org (fixture-org-a)", account: "sample-a",
                            anchorBalance: 200, spentByTool: ["claude_api_agent": 0.40, "claude_api": 0.08],
                            estimated: true, estimatedSince: iso.string(from: now.addingTimeInterval(-2 * 86400)),
-                           renews: CreditExpiry(date: iso.string(from: now.addingTimeInterval(30 * 86400)), amount: 200)),
+                           renews: CreditExpiry(date: iso.string(from: now.addingTimeInterval(30 * 86400)), amount: 200), removable: false),
             CreditProvider(id: "anthropic_sample-b", type: "anthropic", label: "Claude API · sample-b", remaining: 24, granted: 200,
                            spentSinceAnchor: 176, spendSource: .ledgerPartial, anchorAt: anchor,
                            nextExpiry: CreditExpiry(date: expiry, amount: 24),
@@ -141,7 +163,7 @@ public enum CreditSamples {
             CreditProvider(id: "openai", type: "openai", label: "OpenAI API", remaining: 90.08, granted: 111,
                            spentSinceAnchor: 20.92, spendSource: .costsAPI, anchorAt: anchor,
                            nextExpiry: CreditExpiry(date: iso.string(from: now.addingTimeInterval(2 * 86400)), amount: 28.66),
-                           console: "https://platform.openai.com/settings/organization/billing/credit-grants"),
+                           console: "https://platform.openai.com/settings/organization/billing/credit-grants", removable: true),
         ]
     }
 }
@@ -150,15 +172,18 @@ public enum CreditSamples {
 public struct CreditSnapshot: Sendable {
     public var providers: [CreditProvider]
     public var updatedAt: Date?
+    public var archived: [ArchivedCreditProvider]
 
-    public init(providers: [CreditProvider] = [], updatedAt: Date? = nil) {
+    public init(providers: [CreditProvider] = [], updatedAt: Date? = nil, archived: [ArchivedCreditProvider] = []) {
         self.providers = providers
         self.updatedAt = updatedAt
+        self.archived = archived
     }
 
     public mutating func receive(_ response: CreditsResponse?, now: Date) {
         guard let response, response.error == nil else { return }
         providers = response.providers
+        archived = response.archived ?? []
         updatedAt = now
     }
 }
@@ -233,6 +258,7 @@ public struct CreditCardPresentation: Sendable {
 
     public let amountText: String
     public let amountLine: String
+    public let balanceSummary: String
     public let fraction: Double
     public let renewalLine: String
     public let purchasedLine: String?
@@ -250,6 +276,7 @@ public struct CreditCardPresentation: Sendable {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
         var renewalParts: [String] = []
+        var renewalSummary: String?
         if let granted = provider.granted, granted.isFinite, granted > 0 {
             let value = CreditFormatting.dollars(granted, fixedDecimals: false)
             renewalParts.append(String(localized: "of \(value)", locale: locale))
@@ -268,11 +295,15 @@ public struct CreditCardPresentation: Sendable {
             case -1: relative = String(localized: "1 day ago", locale: locale)
             default: relative = String(localized: "\(-days) days ago", locale: locale)
             }
-            renewalParts.append(renewal != nil
+            renewalSummary = renewal != nil
                 ? String(localized: "renews \(day) (\(relative))", locale: locale)
-                : String(localized: "expires \(day) (\(relative))", locale: locale))
+                : String(localized: "expires \(day) (\(relative))", locale: locale)
+            if let renewalSummary { renewalParts.append(renewalSummary) }
         }
         renewalLine = renewalParts.joined(separator: " · ")
+        balanceSummary = provider.hasBalance
+            ? [amountLine, renewalSummary].compactMap { $0 }.joined(separator: " · ")
+            : provider.error ?? String(localized: "Invalid balance", locale: locale)
         if let extra = provider.extra, extra.isFinite, extra > 0 {
             let value = CreditFormatting.amount(extra)
             purchasedLine = String(localized: "+ \(value) purchased balance", locale: locale)
@@ -518,7 +549,8 @@ public enum CreditFormatting {
         }
         switch provider.spendSource {
         case .ledger, .ledgerPartial: items.append(String(localized: "Source: bridge ledger", locale: locale))
-        case .costsAPI: items.append(String(localized: "Source: OpenAI costs API", locale: locale))
+        case .costsAPI, .openAICosts: items.append(String(localized: "Source: OpenAI costs API", locale: locale))
+        case .manual: items.append(String(localized: "Source: manual balance", locale: locale))
         case nil: break
         }
         if let updatedAt { items.append(MenuFormatting.updated(since: updatedAt, now: now)) }

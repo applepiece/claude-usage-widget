@@ -31,7 +31,7 @@ HEADERS = {
 }
 PUBLIC_KEYS = {"id", "label", "email", "plan", "source", "machine_login",
                "five_hour", "seven_day", "limits", "state", "fetched_at", "expires_at",
-               "provider", "as_of", "quota_source"}
+               "provider", "as_of", "quota_source", "removable", "origin"}
 GEMINI_USAGE = json.loads('''{"conversation_id":"","status":"SUCCESS","response":"Gemini Models\\tWeekly Limit Remaining\\t99%\\t2026-12-01T10:15:06Z\\n...","duration_seconds":0,"num_turns":0,"usage":{"input_tokens":0,"output_tokens":0,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":0},"command":{"name":"usage","data":{"description":"...","groups":[{"name":"Gemini Models","description":"Models within this group: Gemini 4 Neon, ...","buckets":[{"id":"gemini-weekly","name":"Weekly Limit Remaining","description":"...","window":"weekly","remaining_fraction":0.989983320236206,"reset_time":"2026-12-01T10:15:06Z"},{"id":"gemini-5h","name":"Five Hour Limit Remaining","description":"...","window":"5h","remaining_fraction":0.9899333119392395,"reset_time":"2026-11-24T15:15:06Z"}]},{"name":"Claude and GPT models","description":"Models within this group: Claude Opus 5.5, Claude Sonnet 5.5, GPT-OSS 120B","buckets":[{"id":"3p-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":1,"reset_time":"2026-12-01T10:15:18Z"},{"id":"3p-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":1,"reset_time":"2026-11-24T15:15:18Z"}]}]}}}''')
 
 
@@ -52,7 +52,9 @@ class ServerTests(unittest.TestCase):
         self.codex_env = self.home / "codex-env"
         self.gemini_env = self.home / "gemini-env"
         self.enter(patch.dict(os.environ, {
+            "HOME": str(self.home),
             "CLAUDE_USAGE_ACCOUNTS_DIR": str(self.directory),
+            "CLAUDE_USAGE_APP_DIR": str(self.home / "app"),
             "CLAUDE_USAGE_BRIDGE_ENV": str(self.envfile),
             "CLAUDE_USAGE_PROBE_SECONDS": "600",
             "CLAUDE_USAGE_PROBE_MODEL": "claude-haiku-4-5-20251001",
@@ -112,6 +114,374 @@ class ServerTests(unittest.TestCase):
         getattr(handler, "do_" + method)()
         head, body = handler.wfile.getvalue().split(b"\r\n\r\n", 1)
         return int(head.split()[1]), body
+
+    def post_json(self, path, update, headers=None):
+        body = json.dumps(update).encode()
+        if headers is None:
+            headers = {"Host": "127.0.0.1:8737", "X-Widget": "1"}
+        code, response = self.request("POST", path, {"Content-Length": str(len(body)), **headers}, body)
+        return code, json.loads(response)
+
+    def test_app_claude_add_private_storage_public_schema_and_probe(self):
+        app = self.home / "app"
+        self.assertFalse(app.exists())
+        token = "sk-ant-oat01-fixture-widget"
+        code, body = self.post_json("/api/accounts/add", {"provider": "claude", "label": "Work One", "token": token})
+        self.assertEqual((code, body), (200, {"ok": True, "account": {
+            "id": "app-work-one", "label": "Work One", "provider": "claude", "source": "app",
+            "removable": True, "origin": "app"}}))
+        config = json.loads((app / "accounts.json").read_text())
+        self.assertEqual(config, {"accounts": [{"id": "app-work-one", "provider": "claude", "label": "Work One",
+            "home": None, "added_at": datetime.fromtimestamp(10000, server.CREDITS_TIMEZONE).isoformat(timespec="seconds")}]})
+        saved = app / "tokens/app-work-one.token"
+        self.assertEqual(saved.read_text(), token)
+        self.assertEqual(app.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(saved.parent.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(saved.stat().st_mode & 0o777, 0o600)
+        self.assertNotIn(token, (app / "accounts.json").read_text())
+        self.probe_response()
+        code, response = self.request("GET", "/api/accounts")
+        row = json.loads(response)["accounts"][0]
+        self.assertEqual(code, 200)
+        self.assertEqual(set(row), PUBLIC_KEYS)
+        self.assertEqual((row["source"], row["origin"], row["removable"]), ("app", "app", True))
+        self.assertEqual((row["state"], row["quota_source"], row["five_hour"]["utilization"]), ("ok", "probe", 15))
+        self.assertIsNone(row["email"])
+        self.assertIsNone(row["plan"])
+        self.assertNotIn(token.encode(), response)
+        self.assertEqual([call.args[0].full_url for call in self.urlopen.call_args_list], [server.MESSAGES_URL])
+
+    def test_app_registry_default_path_and_envoy_order_origin(self):
+        self.token("bridge")
+        self.login(org="unmatched")
+        self.codex_env.write_text("CODEX_BRIDGE_ACCOUNTS=outside:/fixture/codex\n")
+        self.gemini_env.write_text("GEMINI_BRIDGE_ACCOUNTS=outside:/fixture/gemini\n")
+        with patch.dict(os.environ):
+            os.environ.pop("CLAUDE_USAGE_APP_DIR", None)
+            self.assertEqual(server.app_accounts_dir(), self.home / "Library/Application Support/ClaudeUsage")
+            self.assertEqual(self.post_json("/api/accounts/add", {
+                "provider": "claude", "label": "Widget", "token": "sk-ant-oat01-fixture-widget"})[0], 200)
+            accounts = server.account_registry()
+            self.assertEqual([a["id"] for a in accounts],
+                             ["bridge", "machine", "codex-outside", "gemini-outside", "app-widget"])
+            self.assertEqual([a["origin"] for a in accounts], ["envoy", "this_mac", "envoy", "envoy", "app"])
+            self.assertEqual([a["removable"] for a in accounts], [False, False, False, False, True])
+            rows = json.loads(self.request("GET", "/api/accounts")[1])["accounts"]
+            self.assertEqual([row["origin"] for row in rows], [a["origin"] for a in accounts])
+            self.assertTrue((server.app_accounts_dir() / "accounts.json").is_file())
+
+    def test_app_add_rejects_invalid_labels_providers_and_setup_tokens_without_writes(self):
+        valid = {"provider": "claude", "label": "Widget", "token": "sk-ant-oat01-fixture-widget"}
+        invalid = [{**valid, "provider": value} for value in (None, "openai", [], 1)]
+        invalid += [{**valid, "label": value} for value in (None, "", "x" * 25, "bad/name", "bad\nname", "é", "sk-ant-oat01-secret")]
+        invalid += [{**valid, "token": value} for value in
+                    (None, 42, "sk-test", "sk-ant-oat01-", "sk-ant-oat01-fixture\n", "sk-ant-oat01-fixture value")]
+        for update in invalid:
+            with self.subTest(field=next(key for key in update if update[key] != valid[key])):
+                code, body = self.post_json("/api/accounts/add", update)
+                self.assertEqual(code, 400)
+                self.assertFalse(body["ok"])
+                self.assertTrue(body["error"])
+                self.assertNotIn("sk-ant-", body["error"])
+        self.assertFalse((self.home / "app").exists())
+        self.urlopen.assert_not_called()
+
+    def test_app_add_duplicate_labels_across_envoy_app_and_machine_are_case_insensitive(self):
+        self.token("Bridge")
+        self.login(org="unmatched")
+        self.codex_env.write_text("CODEX_BRIDGE_ACCOUNTS=Work:/fixture/home\n")
+        self.gemini_env.write_text("GEMINI_BRIDGE_ACCOUNTS=Work:/fixture/home\n")
+        codex = self.home / "codex"
+        codex.mkdir()
+        (codex / "auth.json").write_text("fixture auth")
+        gemini = self.home / "gemini"
+        token = gemini / ".gemini/antigravity-cli/antigravity-oauth-token"
+        token.parent.mkdir(parents=True)
+        token.write_text("fixture auth")
+        for update in ({"provider": "claude", "label": "bridge", "token": "sk-ant-oat01-fixture"},
+                       {"provider": "claude", "label": "this mac", "token": "sk-ant-oat01-fixture"},
+                       {"provider": "codex", "label": "work", "home": str(codex)},
+                       {"provider": "gemini", "label": "work", "home": str(gemini)}):
+            self.assertEqual(self.post_json("/api/accounts/add", update)[0], 400)
+        update = {"provider": "claude", "label": "Widget", "token": "sk-ant-oat01-fixture"}
+        self.assertEqual(self.post_json("/api/accounts/add", update)[0], 200)
+        before = (self.home / "app/accounts.json").read_bytes()
+        self.assertEqual(self.post_json("/api/accounts/add", {**update, "label": "WIDGET"})[0], 400)
+        self.assertEqual((self.home / "app/accounts.json").read_bytes(), before)
+        # Labels may be shared by different providers; ids remain globally unique.
+        self.assertEqual(self.post_json("/api/accounts/add", {"provider": "codex", "label": "Widget", "home": str(codex)})[1]["account"]["id"], "app-widget-2")
+
+    def test_app_slug_collisions_are_deduplicated(self):
+        ids = []
+        for label in ("Work One", "Work.One", "Work_One"):
+            code, body = self.post_json("/api/accounts/add", {
+                "provider": "claude", "label": label, "token": "sk-ant-oat01-fixture"})
+            self.assertEqual(code, 200)
+            ids.append(body["account"]["id"])
+        self.assertEqual(ids, ["app-work-one", "app-work-one-2", "app-work-one-3"])
+
+    def test_app_add_rejects_duplicate_resolved_home(self):
+        for provider, envfile in (("codex", self.codex_env), ("gemini", self.gemini_env)):
+            home = self.home / provider
+            home.mkdir()
+            (home / "child").mkdir()
+            auth = home / ("auth.json" if provider == "codex" else
+                           ".gemini/antigravity-cli/antigravity-oauth-token")
+            auth.parent.mkdir(parents=True, exist_ok=True)
+            auth.write_text("fixture credential")
+            alias = self.home / (provider + "-alias")
+            alias.symlink_to(home, target_is_directory=True)
+            key = provider.upper() + "_BRIDGE_ACCOUNTS"
+            envfile.write_text(key + "=Envoy:~/" + provider + "/child/..\n")
+            candidates = (str(home), "~/" + provider + "/.", str(alias))
+            before = envfile.read_bytes()
+            for value in candidates:
+                with self.subTest(provider=provider, home=value, source="envoy"):
+                    self.assertEqual(self.post_json("/api/accounts/add", {
+                        "provider": provider, "label": "Alias", "home": value}),
+                        (400, {"ok": False, "error": "That folder is already used by Envoy."}))
+                    self.assertEqual(envfile.read_bytes(), before)
+            envfile.write_text(key + "=\n")
+            self.assertEqual(self.post_json("/api/accounts/add", {
+                "provider": provider, "label": "Widget", "home": str(home)})[0], 200)
+            registry = self.home / "app/accounts.json"
+            before = registry.read_bytes()
+            for value in candidates:
+                with self.subTest(provider=provider, home=value, source="app"):
+                    self.assertEqual(self.post_json("/api/accounts/add", {
+                        "provider": provider, "label": "Alias", "home": value}),
+                        (400, {"ok": False, "error": "That folder is already used by Widget."}))
+                    self.assertEqual(registry.read_bytes(), before)
+            self.assertEqual(auth.read_text(), "fixture credential")
+
+    def test_app_add_reserves_ids_in_removed_filenames(self):
+        removed = self.home / "app/removed"
+        removed.mkdir(parents=True)
+        for name in ("app-widget-old.token", "app-widget-2-20261208-090000.token"):
+            (removed / name).write_text("fixture preserved credential")
+        before = {p.name: p.read_bytes() for p in removed.iterdir()}
+        ids = []
+        with patch.object(Path, "unlink", side_effect=AssertionError("credentials must not be deleted")):
+            for label in ("Widget", "Widget."):
+                code, body = self.post_json("/api/accounts/add", {
+                    "provider": "claude", "label": label, "token": "sk-ant-oat01-fixture"})
+                self.assertEqual(code, 200)
+                ids.append(body["account"]["id"])
+        self.assertEqual(ids, ["app-widget-3", "app-widget-4"])
+        self.assertEqual({p.name: p.read_bytes() for p in removed.iterdir()}, before)
+
+    def test_app_add_snapshot_runs_before_write_lock(self):
+        registry = server.account_registry
+        def snapshot():
+            acquired = server._app_accounts_lock.acquire(blocking=False)
+            self.assertTrue(acquired, "registry discovery must not hold the app write lock")
+            if acquired:
+                server._app_accounts_lock.release()
+            return registry()
+        with patch.object(server, "account_registry", side_effect=snapshot) as read:
+            self.assertEqual(self.post_json("/api/accounts/add", {
+                "provider": "claude", "label": "Widget", "token": "sk-ant-oat01-fixture"})[0], 200)
+        read.assert_called_once_with()
+
+    def test_app_remove_returns_relative_move_or_null(self):
+        for provider in ("claude", "codex", "gemini"):
+            update = {"provider": provider, "label": "Widget"}
+            auth = None
+            if provider == "claude":
+                update["token"] = "sk-ant-oat01-fixture"
+            else:
+                home = self.home / provider
+                auth = home / ("auth.json" if provider == "codex" else
+                               ".gemini/antigravity-cli/antigravity-oauth-token")
+                auth.parent.mkdir(parents=True)
+                auth.write_text("fixture credential")
+                update["home"] = str(home)
+            code, body = self.post_json("/api/accounts/add", update)
+            self.assertEqual(code, 200)
+            identifier = body["account"]["id"]
+            code, body = self.post_json("/api/accounts/remove", {"id": identifier})
+            self.assertEqual(code, 200)
+            if provider == "claude":
+                stamp = datetime.fromtimestamp(10000, server.CREDITS_TIMEZONE).strftime("%Y%m%d-%H%M%S")
+                self.assertEqual(body, {"ok": True, "moved": "removed/" + identifier + "-" + stamp + ".token"})
+                self.assertFalse(Path(body["moved"]).is_absolute())
+                self.assertEqual((self.home / "app" / body["moved"]).read_text(), "sk-ant-oat01-fixture")
+            else:
+                self.assertEqual(body, {"ok": True, "moved": None})
+                self.assertEqual(auth.read_text(), "fixture credential")
+            self.assertNotIn("sk-ant-", json.dumps(body))
+
+    def test_app_codex_and_gemini_home_validation_expansion_and_fetch(self):
+        codex = self.home / "codex"
+        codex.mkdir()
+        gemini = self.home / "gemini"
+        gemini.mkdir()
+        for provider, home in (("codex", codex), ("gemini", gemini)):
+            for value in (None, "", "relative", str(self.home / "missing"), str(home)):
+                with self.subTest(provider=provider, home=value):
+                    self.assertEqual(self.post_json("/api/accounts/add", {
+                        "provider": provider, "label": "Widget", "home": value})[0], 400)
+        auth = codex / "auth.json"
+        auth.write_text("fixture auth must remain untouched")
+        token = gemini / ".gemini/antigravity-cli/antigravity-oauth-token"
+        token.parent.mkdir(parents=True)
+        token.write_text(" \n")
+        self.assertEqual(self.post_json("/api/accounts/add", {"provider": "gemini", "label": "Widget", "home": str(gemini)})[0], 400)
+        token.write_text("fixture Gemini credential")
+        for provider, home in (("codex", codex), ("gemini", gemini)):
+            code, body = self.post_json("/api/accounts/add", {
+                "provider": provider, "label": "Widget", "home": "~/" + home.name})
+            self.assertEqual(code, 200)
+            account = next(a for a in server.account_registry() if a["id"] == body["account"]["id"])
+            self.assertEqual(account["_home"], str(home))
+            self.assertEqual((account["source"], account["origin"], account["removable"]), ("app", "app", True))
+            if provider == "codex":
+                result = ({"account": {"email": "widget@example.com", "planType": "pro"}},
+                          {"rateLimits": {"primary": {"usedPercent": 20, "windowDurationMins": 300}}})
+                with patch.object(server, "codex_app_server_read", return_value=result) as read:
+                    row = server.fetch_registered_account(account)
+                self.assertEqual(row["five_hour"]["utilization"], 20)
+                read.assert_called_once_with(str(home))
+            else:
+                self.subprocess.side_effect = None
+                self.subprocess.return_value = subprocess.CompletedProcess([], 0, json.dumps(GEMINI_USAGE), "")
+                row = server.fetch_registered_account(account)
+                self.assertEqual(row["state"], "ok")
+                self.assertEqual(row["quota_source"], "live")
+                self.assertEqual(self.subprocess.call_args.kwargs["env"]["HOME"], str(home))
+            self.assertEqual(self.post_json("/api/accounts/remove", {"id": account["id"]}), (200, {"ok": True, "moved": None}))
+            self.assertTrue(home.is_dir())
+        self.assertEqual(auth.read_text(), "fixture auth must remain untouched")
+        self.assertEqual(token.read_text(), "fixture Gemini credential")
+
+    def test_app_remove_moves_token_and_preserves_envoy_files(self):
+        self.token("outside")
+        self.envfile.write_text("CLAUDE_BRIDGE_ACCOUNTS=outside:/fixture\n")
+        self.codex_env.write_text("CODEX_BRIDGE_ACCOUNTS=outside:/fixture/codex\n")
+        self.gemini_env.write_text("GEMINI_BRIDGE_ACCOUNTS=outside:/fixture/gemini\n")
+        before = {p: p.read_bytes() for p in self.directory.iterdir()}
+        before.update({p: p.read_bytes() for p in (self.envfile, self.codex_env, self.gemini_env)})
+        _, body = self.post_json("/api/accounts/add", {
+            "provider": "claude", "label": "Widget", "token": "sk-ant-oat01-fixture-widget"})
+        identifier = body["account"]["id"]
+        app = self.home / "app"
+        token = app / "tokens" / (identifier + ".token")
+        original = token.read_bytes()
+        self.assertEqual(self.post_json("/api/accounts/remove", {"id": "outside"}),
+                         (400, {"ok": False, "error": "outside is managed outside Claude Usage. Hide it instead."}))
+        with patch.object(Path, "unlink", side_effect=AssertionError("removal must never delete")):
+            code, body = self.post_json("/api/accounts/remove", {"id": identifier})
+            self.assertEqual(code, 200)
+            self.assertTrue(body["ok"])
+        self.assertFalse(token.exists())
+        moved, = (app / "removed").glob("*.token")
+        self.assertRegex(moved.name, r"^app-widget-\d{8}-\d{6}\.token$")
+        self.assertEqual(moved.read_bytes(), original)
+        self.assertEqual(moved.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(body, {"ok": True, "moved": "removed/" + moved.name})
+        self.assertEqual(json.loads((app / "accounts.json").read_text()), {"accounts": []})
+        self.assertEqual({p: p.read_bytes() for p in before}, before)
+        self.assertEqual(self.post_json("/api/accounts/remove", {"id": identifier}),
+                         (400, {"ok": False, "error": "Unknown account"}))
+        # Reusing a label reserves a new id and preserves both removed tokens.
+        _, added = self.post_json("/api/accounts/add", {"provider": "claude", "label": "Widget", "token": "sk-ant-oat01-fixture-new"})
+        self.assertEqual(added["account"]["id"], "app-widget-2")
+        self.assertEqual(self.post_json("/api/accounts/remove", {"id": added["account"]["id"]})[0], 200)
+        self.assertEqual(len(list((app / "removed").glob("*.token"))), 2)
+        self.assertEqual(moved.read_bytes(), original)
+
+    def test_app_remove_refuses_machine_other_external_and_unknown_ids(self):
+        self.login(org="unmatched")
+        self.codex_env.write_text("CODEX_BRIDGE_ACCOUNTS=work:/fixture/home\n")
+        self.gemini_env.write_text("GEMINI_BRIDGE_ACCOUNTS=work:/fixture/home\n")
+        for identifier in ("machine", "codex-work", "gemini-work", "app-missing", "../outside", None):
+            code, body = self.post_json("/api/accounts/remove", {"id": identifier})
+            self.assertEqual(code, 400)
+            self.assertFalse(body["ok"])
+            self.assertIn(body["error"], ("Unknown account", "This Mac is managed outside Claude Usage. Hide it instead.",
+                "work is managed outside Claude Usage. Hide it instead."))
+        self.assertFalse((self.home / "app").exists())
+
+    def test_app_remove_failed_registry_replace_restores_token(self):
+        self.post_json("/api/accounts/add", {"provider": "claude", "label": "Widget", "token": "sk-ant-oat01-fixture"})
+        app = self.home / "app"
+        before = (app / "accounts.json").read_bytes()
+        real_replace = os.replace
+        def replace(source, target):
+            if Path(target).name == "accounts.json":
+                raise OSError("private failure")
+            return real_replace(source, target)
+        with patch.object(server.os, "replace", side_effect=replace):
+            self.assertEqual(self.post_json("/api/accounts/remove", {"id": "app-widget"})[0], 400)
+        self.assertEqual((app / "accounts.json").read_bytes(), before)
+        self.assertEqual((app / "tokens/app-widget.token").read_text(), "sk-ant-oat01-fixture")
+
+    def test_app_unreadable_registry_is_never_overwritten(self):
+        app = self.home / "app"
+        app.mkdir()
+        registry = app / "accounts.json"
+        for content in ("", "broken", "[]", '{"accounts":null}', '{"accounts":[{"id":"../outside"}]}'):
+            registry.write_text(content)
+            self.assertEqual(self.post_json("/api/accounts/add", {
+                "provider": "claude", "label": "Widget", "token": "sk-ant-oat01-fixture"})[0], 400)
+            self.assertEqual(registry.read_text(), content)
+        self.assertFalse((app / "tokens").exists())
+
+    def test_app_concurrent_duplicate_adds_are_serialized(self):
+        start = threading.Event()
+        snapshots = threading.Barrier(2)
+        results = []
+        def snapshot():
+            snapshots.wait(timeout=2)
+            return []
+        def add():
+            start.wait(timeout=2)
+            results.append(self.post_json("/api/accounts/add", {
+                "provider": "claude", "label": "Widget", "token": "sk-ant-oat01-fixture"}))
+        threads = [threading.Thread(target=add, daemon=True) for _ in range(2)]
+        with patch.object(server, "account_registry", side_effect=snapshot):
+            for thread in threads:
+                thread.start()
+            start.set()
+            for thread in threads:
+                thread.join(timeout=5)
+                self.assertFalse(thread.is_alive())
+        self.assertEqual(sorted(code for code, _ in results), [200, 400])
+        self.assertEqual(len(json.loads((self.home / "app/accounts.json").read_text())["accounts"]), 1)
+        self.assertEqual(len(list((self.home / "app/tokens").glob("*.token"))), 1)
+
+    def test_app_add_failed_replace_preserves_registry_and_recoverable_token(self):
+        app = self.home / "app"
+        app.mkdir()
+        registry = app / "accounts.json"
+        registry.write_text('{"accounts":[]}')
+        before = registry.read_bytes()
+        with patch.object(server.os, "replace", side_effect=OSError("private failure")):
+            code, body = self.post_json("/api/accounts/add", {
+                "provider": "claude", "label": "Widget", "token": "sk-ant-oat01-fixture"})
+        self.assertEqual((code, body), (400, {"ok": False, "error": "Account registry is unwritable."}))
+        self.assertEqual(registry.read_bytes(), before)
+        self.assertEqual((app / "tokens/app-widget.token").read_text(), "sk-ant-oat01-fixture")
+        # Retry reserves the orphan's id rather than overwriting its credential.
+        code, body = self.post_json("/api/accounts/add", {
+            "provider": "claude", "label": "Widget", "token": "sk-ant-oat01-fixture-new"})
+        self.assertEqual((code, body["account"]["id"]), (200, "app-widget-2"))
+        self.assertEqual((app / "tokens/app-widget.token").read_text(), "sk-ant-oat01-fixture")
+
+    def test_app_posts_require_guard_and_bounded_json_objects(self):
+        for path in ("/api/accounts/add", "/api/accounts/remove"):
+            for headers in ({"Host": "localhost"}, {"Host": "outside.example", "X-Widget": "1"},
+                            {"Host": "localhost", "X-Widget": "1", "Origin": "http://localhost"}):
+                self.assertEqual(self.post_json(path, {}, headers), (403, {"ok": False, "error": "forbidden"}))
+            for body, length in ((b"[]", "2"), (b"null", "4"), (b"broken", "6"), (b"\xff", "1"),
+                                 (b"{}", "4097"), (b"{}", "-1"), (b"{}", "invalid"), (b"{}", "0"), (b"{}", "3")):
+                headers = {"Host": "localhost", "X-Widget": "1", "Content-Length": length}
+                self.assertEqual(self.request("POST", path, headers, body), (400, b'{"ok":false,"error":"invalid body"}'))
+        self.assertFalse((self.home / "app").exists())
+
+    def test_server_version_is_350(self):
+        self.assertEqual(server.SERVER_VERSION, "3.5.0")
+        self.assertEqual(json.loads(self.request("GET", "/api/ping")[1]), {"ok": True, "version": "3.5.0"})
 
     def probe_response(self, headers=None):
         self.urlopen.side_effect = lambda *a, **k: Response(headers=headers)
@@ -493,7 +863,7 @@ class ServerTests(unittest.TestCase):
         self.assertEqual([a["id"] for a in accounts], ["pho", "codex-pro", "gemini-pho", "gemini-apple"])
         self.assertEqual(accounts[2], {"id": "gemini-pho", "label": "pho", "provider": "gemini",
                                       "source": "gemini", "machine_login": False, "expires_at": "2026-12-19",
-                                      "email": None, "plan": None, "_home": str(self.home / "pho")})
+                                      "email": None, "plan": None, "_home": str(self.home / "pho"), "origin": "envoy", "removable": False})
         self.assertEqual(accounts[3]["_home"], str(self.home))
         self.assertEqual(accounts[3]["expires_at"], "2026-12-05")
         with patch.object(server, "fetch_registered_account", side_effect=lambda a: {"id": a["id"]}):
@@ -741,7 +1111,7 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(accounts[0]["provider"], "claude")
         self.assertEqual(accounts[1], {"id": "codex-pro", "label": "pro", "provider": "codex",
                                       "source": "codex", "machine_login": False, "expires_at": None,
-                                      "email": None, "plan": None, "_home": str(self.home / ".codex")})
+                                      "email": None, "plan": None, "_home": str(self.home / ".codex"), "origin": "envoy", "removable": False})
         self.assertEqual(accounts[2]["_home"], str(self.home / "edu"))
         self.codex_env.write_text("CODEX_BRIDGE_ACCOUNTS='edu:~,pro:/fixture/pro'\n")
         self.assertEqual([a["_home"] for a in server.codex_registry()], [str(self.home), "/fixture/pro"])
@@ -1051,7 +1421,7 @@ def send(value):
     print(json.dumps(value), flush=True)
 initialize = receive()
 assert initialize == {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
-    "clientInfo": {"name": "claude-usage-widget", "version": "3.4.0"}}}
+    "clientInfo": {"name": "claude-usage-widget", "version": "3.5.0"}}}
 send({"method": "configWarning", "params": {}})
 send({"id": 1, "result": {}})
 assert receive() == {"jsonrpc": "2.0", "method": "initialized"}
@@ -1143,7 +1513,7 @@ sys.stdin.read()
         with patch.object(server, "fetch_usage", return_value=usage), patch.object(server, "fetch_account", return_value={"logged_in": False}):
             self.assertEqual(json.loads(self.request("GET", "/api/usage")[1]), usage)
             self.assertEqual(json.loads(self.request("GET", "/api/account")[1]), {"logged_in": False})
-        self.assertEqual(self.request("GET", "/api/ping"), (200, b'{"ok":true,"version":"3.4.0"}'))
+        self.assertEqual(self.request("GET", "/api/ping"), (200, b'{"ok":true,"version":"3.5.0"}'))
         for path in ("/", "/index.html"):
             code, body = self.request("GET", path)
             self.assertEqual(code, 200)
@@ -1204,6 +1574,7 @@ sys.stdin.read()
 
 class CreditsTests(unittest.TestCase):
     request = ServerTests.request
+    post_json = ServerTests.post_json
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -1228,7 +1599,7 @@ class CreditsTests(unittest.TestCase):
                                   {"amount": 5, "remaining": 0.41, "expires": "2027-06-01T00:00:00Z"}]}}}
         self.save_config()
         self.enter(patch.object(Path, "home", return_value=self.home))
-        self.enter(patch.dict(os.environ, {"CREDITS_CONFIG": str(self.config),
+        self.enter(patch.dict(os.environ, {"HOME": str(self.home), "CREDITS_CONFIG": str(self.config),
                                           "API_CREDITS_LEDGER_DIRS": os.pathsep.join(map(str, self.dirs)),
                                           "OPENAI_ADMIN_KEY_FILE": str(self.key)}))
         self.clock = self.enter(patch.object(server.time, "time", return_value=self.now))
@@ -1279,6 +1650,349 @@ class CreditsTests(unittest.TestCase):
         headers = {"Content-Length": str(len(body)), **headers}
         code, body = self.request("POST", "/api/credits/anchor", headers, body)
         return code, json.loads(body)
+
+    def test_add_widget_credit_provider_anchor_grant_row_and_shared_backup(self):
+        before = self.config.read_bytes()
+        for provider_type in ("openai", "anthropic"):
+            update = {"type": provider_type, "label": "Widget " + provider_type, "balance": 45.5,
+                      "org": "org-fixture", "console_url": "https://example.com/billing",
+                      "expires": "2026-12-15", "renews_monthly": 50}
+            code, body = self.post_json("/api/credits/providers", update)
+            self.assertEqual(code, 200)
+            self.assertTrue(body["ok"])
+            provider = "app_widget-" + provider_type
+            data = json.loads(self.config.read_text())["providers"][provider]
+            anchor = {"at": "2026-11-24T19:00:00+07:00", "remaining": 45.5, "source": "added in widget"}
+            if provider_type == "anthropic":
+                anchor["promo_remaining"] = 45.5
+            self.assertEqual(data, {"type": provider_type, "label": update["label"], "org": "org-fixture",
+                "console": "https://example.com/billing", "added_in_widget": True, "ledger_account": "widget:" + provider,
+                "anchor": anchor,
+                "grants": [{"name": update["label"], "amount": 45.5, "remaining": 45.5,
+                            "expires": "2026-12-15T00:00:00+07:00", "recurs": {"months": 1, "amount": 50}}]})
+            row = self.providers()[provider]
+            self.assertEqual(row, body["provider"])
+            self.assertEqual((row["remaining"], row["spent_since_anchor"], row["spend_source"]), (45.5, 0, "manual"))
+            self.assertTrue(row["removable"])
+            self.assertEqual(row["renews"], {"date": "2026-12-15T00:00:00+07:00", "amount": 50})
+        saved = json.loads(self.config.read_text())
+        for identifier, data in self.data["providers"].items():
+            self.assertEqual(saved["providers"][identifier], data)
+        self.assertEqual(self.config.with_name("credits.json.bak-2026-11-24").read_bytes(), before)
+        self.assertEqual(list(self.home.glob("credits.json.*.tmp")), [])
+        self.assertEqual({key: row["removable"] for key, row in self.providers().items()},
+                         {"anthropic": False, "openai": False, "app_widget-openai": True, "app_widget-anthropic": True})
+
+    def test_widget_credit_binding_preserves_envoy_selection(self):
+        for provider_type in ("anthropic", "openai"):
+            code, body = self.post_json("/api/credits/providers", {
+                "type": provider_type, "label": "Widget " + provider_type, "balance": 42, "expires": "2026-12-15"})
+            self.assertEqual(code, 200)
+            identifier = body["provider"]["id"]
+            saved = json.loads(self.config.read_text())["providers"]
+            self.assertEqual(saved[identifier]["ledger_account"], "widget:" + identifier)
+            rows = [row for key, row in saved.items() if (row.get("type") or key) == "anthropic"]
+            selected = next(row for row in rows if (row.get("ledger_account") or "anthropic") == "anthropic")
+            self.assertIs(selected, saved["anthropic"])
+            self.assertEqual(selected, self.data["providers"]["anthropic"])
+            # Binding also isolates a widget row if another writer reorders it first.
+            rows = [saved[identifier]] + rows if provider_type == "anthropic" else rows
+            self.assertIs(next(row for row in rows if (row.get("ledger_account") or "anthropic") == "anthropic"),
+                          saved["anthropic"])
+            if provider_type == "anthropic":
+                self.assertEqual(saved[identifier]["anchor"]["promo_remaining"], 42)
+                self.assertIsInstance(saved[identifier]["grants"][0]["expires"], str)
+                self.assertEqual(self.post_anchor({"id": identifier, "balance": 25})[0], 200)
+                self.assertEqual(json.loads(self.config.read_text())["providers"][identifier]["anchor"]["promo_remaining"], 25)
+
+    def test_archive_only_widgets_and_restore_original_position(self):
+        before = self.config.read_bytes()
+        for identifier, data in self.data["providers"].items():
+            self.assertEqual(self.post_json("/api/credits/providers/archive", {"id": identifier}),
+                             (400, {"ok": False, "error": data["label"] + " is used by envoy. Hide it on this Mac instead."}))
+            self.assertEqual(self.config.read_bytes(), before)
+            self.assertFalse(self.providers()[identifier]["removable"])
+        self.assertEqual(list(self.home.glob("credits.json.bak-*")), [])
+        code, body = self.post_json("/api/credits/providers", {"type": "anthropic", "label": "Widget", "balance": 50})
+        self.assertEqual(code, 200)
+        identifier = body["provider"]["id"]
+        saved = json.loads(self.config.read_text())
+        providers = saved["providers"]
+        saved["providers"] = {key: providers[key] for key in ("anthropic", identifier, "openai")}
+        self.config.write_text(json.dumps(saved))
+        original = json.dumps(saved["providers"][identifier], separators=(",", ":"))
+        self.assertTrue(self.providers()[identifier]["removable"])
+        self.assertEqual(self.post_json("/api/credits/providers/archive", {"id": identifier}), (200, {"ok": True}))
+        archived = json.loads(self.config.read_text())
+        self.assertEqual(list(archived["providers"]), ["anthropic", "openai"])
+        self.assertEqual(archived["archived_providers"][identifier]["archived_index"], 1)
+        self.assertEqual(self.post_json("/api/credits/providers/restore", {"id": identifier}), (200, {"ok": True}))
+        restored = json.loads(self.config.read_text())
+        self.assertEqual(list(restored["providers"]), ["anthropic", identifier, "openai"])
+        self.assertEqual(json.dumps(restored["providers"][identifier], separators=(",", ":")), original)
+        self.assertEqual(restored["archived_providers"], {})
+        for key, data in self.data["providers"].items():
+            self.assertEqual(restored["providers"][key], data)
+
+    def test_credit_error_rows_are_removable_only_for_widgets(self):
+        for marker in (None, False, 1, "true", True):
+            self.data["providers"]["openai"].update(added_in_widget=marker, type="invalid")
+            self.save_config()
+            row = self.providers()["openai"]
+            self.assertIn("error", row)
+            self.assertIs(row["removable"], marker is True)
+            if marker is not True:
+                before = self.config.read_bytes()
+                self.assertEqual(self.post_json("/api/credits/providers/archive", {"id": "openai"}),
+                                 (400, {"ok": False, "error": "OpenAI API is used by envoy. Hide it on this Mac instead."}))
+                self.assertEqual(self.config.read_bytes(), before)
+
+    def test_credit_add_expiry_and_renewal_use_bangkok_day(self):
+        self.clock.return_value = server.credit_timestamp("2026-11-24T18:00:00Z")
+        before = self.config.read_bytes()
+        for expires in ("2026-11-24", "2026-11-25", "2026-02-30", "2026-11-26T00:00:00+07:00", None):
+            for path, update in (("/api/credits/providers", {"type": "openai", "label": "Widget", "balance": 20}),
+                                 ("/api/credits/anchor", {"id": "openai", "balance": 20})):
+                with self.subTest(path=path, expires=expires):
+                    self.assertEqual(self.post_json(path, {**update, "expires": expires}),
+                                     (400, {"ok": False, "error": "invalid expiry"}))
+                    self.assertEqual(self.config.read_bytes(), before)
+        self.assertEqual(self.post_json("/api/credits/providers", {
+            "type": "openai", "label": "Widget", "balance": 20, "renews_monthly": 50}),
+            (400, {"ok": False, "error": "Set the grant expiry before turning on monthly renewal."}))
+        self.assertEqual(self.config.read_bytes(), before)
+        self.assertEqual(list(self.home.glob("credits.json.bak-*")), [])
+        code, body = self.post_json("/api/credits/providers", {"type": "openai", "label": "Widget", "balance": 20,
+                                                              "expires": "2026-11-26", "renews_monthly": 50})
+        self.assertEqual(code, 200)
+        self.assertEqual(body["provider"]["next_expiry"]["date"], "2026-11-26T00:00:00+07:00")
+        self.assertEqual(self.post_anchor({"id": "openai", "balance": 20, "expires": "2026-11-26"})[0], 200)
+
+    def test_credit_labels_match_account_rule_and_reserve_archived_names(self):
+        before = self.config.read_bytes()
+        for label in ("", " ", "x" * 25, "bad/name", "bad\nname", "é", "sk-ant-oat01-fixture"):
+            for path, update in (("/api/credits/providers", {"type": "openai", "balance": 10}),
+                                 ("/api/accounts/add", {"provider": "claude", "token": "sk-ant-oat01-fixture"})):
+                code, body = self.post_json(path, {**update, "label": label})
+                self.assertEqual(code, 400)
+                self.assertIn("Label must be 1–24", body["error"])
+                self.assertEqual(self.config.read_bytes(), before)
+        self.assertEqual(list(self.home.glob("credits.json.bak-*")), [])
+        self.assertEqual(self.post_json("/api/credits/providers", {"type": "openai", "label": "claude api", "balance": 10}),
+                         (400, {"ok": False, "error": "A provider with that label already exists."}))
+        label = "A" * 24
+        code, body = self.post_json("/api/credits/providers", {"type": "openai", "label": label, "balance": 10})
+        self.assertEqual(code, 200)
+        identifier = body["provider"]["id"]
+        for archived in (False, True):
+            if archived:
+                self.assertEqual(self.post_json("/api/credits/providers/archive", {"id": identifier})[0], 200)
+            before = self.config.read_bytes()
+            self.assertEqual(self.post_json("/api/credits/providers", {"type": "anthropic", "label": label.lower(), "balance": 10}),
+                             (400, {"ok": False, "error": "A provider with that label already exists."}))
+            self.assertEqual(self.config.read_bytes(), before)
+
+    def test_manual_credit_balance_ignores_ledger_costs_expiry_and_renewals_until_anchor_update(self):
+        self.data["providers"] = {}
+        self.save_config()
+        self.key.write_text("fixture-admin-key")
+        with patch.object(server, "credit_ledger_spend", side_effect=AssertionError("manual provider has no ledger")), \
+                patch.object(server, "openai_credit_spend", side_effect=AssertionError("manual provider has no costs API")):
+            for provider_type in ("openai", "anthropic"):
+                self.clock.return_value = self.now
+                _, added = self.post_json("/api/credits/providers", {"type": provider_type,
+                    "label": provider_type, "balance": 42, "expires": "2026-12-01", "renews_monthly": 100})
+                identifier = added["provider"]["id"]
+                self.clock.return_value = server.credit_timestamp("2027-02-01")
+                row = self.providers()[identifier]
+                self.assertEqual((row["remaining"], row["spent_since_anchor"], row["spend_source"]), (42, 0, "manual"))
+                self.assertFalse(row["estimated"])
+                code, updated = self.post_anchor({"id": identifier, "balance": 25, "expires": "2027-03-01"})
+                self.assertEqual(code, 200)
+                self.assertEqual(updated["provider"], self.providers()[identifier])
+                self.assertEqual((updated["provider"]["remaining"], updated["provider"]["spend_source"]), (25, "manual"))
+                self.assertEqual(self.post_anchor({"id": identifier, "balance": 0})[0], 200)
+                self.assertEqual(self.providers()[identifier]["remaining"], 0)
+        self.urlopen.assert_not_called()
+
+    def test_add_credit_provider_optional_fields_and_balance_bounds(self):
+        for provider_type, balance in (("openai", 0), ("anthropic", 100000)):
+            code, body = self.post_json("/api/credits/providers", {
+                "type": provider_type, "label": "Widget " + provider_type, "balance": balance})
+            self.assertEqual(code, 200)
+            row = body["provider"]
+            self.assertEqual(row["remaining"], balance)
+            self.assertEqual(row["spend_source"], "manual")
+            self.assertIsNone(row["next_expiry"])
+            self.assertIsNone(row["renews"])
+            self.assertEqual(self.post_anchor({"id": row["id"], "balance": 12})[0], 200)
+            self.assertEqual(self.providers()[row["id"]]["remaining"], 12)
+
+    def test_add_credit_provider_bad_input_is_400_without_writes(self):
+        valid = {"type": "openai", "label": "Widget", "balance": 10}
+        invalid = [{}, {"type": "openai", "label": "Widget"}]
+        invalid += [{**valid, "type": value} for value in (None, "claude", [], 17)]
+        invalid += [{**valid, "label": value} for value in (None, "", "   ", 17, "sk-ant-oat01-fixture")]
+        invalid += [{**valid, "balance": value} for value in (-1, 100000.01, True, None, "10", [], float("nan"), float("inf"))]
+        invalid += [{**valid, "expires": value} for value in (None, 17, "2026-02-30", "2026-12-1", "2026-12-01T00:00:00Z")]
+        invalid += [{**valid, "renews_monthly": value} for value in (None, 0, -1, True, "10", float("nan"), float("inf"))]
+        invalid += [{**valid, "console_url": value} for value in (None, "", "http://example.com", "https:///billing",
+                    "https://user:pass@example.com", "https://example.com:bad", "https://example.com/\nsecret")]
+        invalid += [{**valid, "org": value} for value in (None, 17, [], "sk-ant-oat01-fixture")]
+        before = self.config.read_bytes()
+        for update in invalid:
+            with self.subTest(update=update):
+                code, body = self.post_json("/api/credits/providers", update)
+                self.assertEqual(code, 400)
+                self.assertFalse(body["ok"])
+                self.assertTrue(body["error"])
+                self.assertNotIn("sk-ant-", body["error"])
+                self.assertEqual(self.config.read_bytes(), before)
+        self.assertEqual(list(self.home.glob("credits.json.bak-*")), [])
+        self.urlopen.assert_not_called()
+
+    def test_add_credit_provider_id_collision_includes_archived_ids(self):
+        ids = []
+        for label in ("Work One", "Work.One", "Work_One"):
+            code, body = self.post_json("/api/credits/providers", {"type": "openai", "label": label, "balance": 1})
+            self.assertEqual(code, 200)
+            identifier = body["provider"]["id"]
+            ids.append(identifier)
+            self.assertEqual(self.post_json("/api/credits/providers/archive", {"id": identifier}), (200, {"ok": True}))
+        self.assertEqual(ids, ["app_work-one", "app_work-one-2", "app_work-one-3"])
+
+    def test_archive_restore_round_trips_any_provider_and_preserves_unknown_fields(self):
+        self.data["metadata"] = {"fixture": [1, 2]}
+        self.data["providers"]["anthropic"]["unknown"] = {"nested": ["fixture", 3]}
+        for data in self.data["providers"].values():
+            data["added_in_widget"] = True
+        self.save_config()
+        before = self.config.read_bytes()
+        for identifier in ("anthropic", "openai"):
+            order = list(self.data["providers"])
+            original = json.dumps(self.data["providers"][identifier], separators=(",", ":")).encode()
+            self.assertEqual(self.post_json("/api/credits/providers/archive", {"id": identifier}), (200, {"ok": True}))
+            saved = json.loads(self.config.read_text())
+            self.assertNotIn(identifier, saved["providers"])
+            archived = saved["archived_providers"][identifier]
+            self.assertEqual(archived.pop("archived_at"), "2026-11-24T19:00:00+07:00")
+            self.assertEqual(archived.pop("archived_index"), order.index(identifier))
+            self.assertEqual(json.dumps(archived, separators=(",", ":")).encode(), original)
+            code, response = self.request("GET", "/api/credits")
+            body = json.loads(response)
+            self.assertEqual(code, 200)
+            self.assertNotIn(identifier, [row["id"] for row in body["providers"]])
+            self.assertEqual(body["archived"], [{"id": identifier, "label": self.data["providers"][identifier]["label"],
+                                                "archived_at": "2026-11-24T19:00:00+07:00"}])
+            self.assertEqual(self.post_json("/api/credits/providers/restore", {"id": identifier}), (200, {"ok": True}))
+            saved = json.loads(self.config.read_text())
+            self.assertEqual(json.dumps(saved["providers"][identifier], separators=(",", ":")).encode(), original)
+            self.assertEqual(saved["archived_providers"], {})
+            self.assertEqual(list(saved["providers"]), order)
+            self.assertEqual(saved["metadata"], self.data["metadata"])
+            self.assertEqual(server.fetch_credits()["archived"], [])
+        self.assertEqual(self.config.with_name("credits.json.bak-2026-11-24").read_bytes(), before)
+
+    def test_archived_provider_is_not_prepared_or_fetched(self):
+        self.data["providers"]["openai"]["added_in_widget"] = True
+        self.save_config()
+        self.assertEqual(self.post_json("/api/credits/providers/archive", {"id": "openai"})[0], 200)
+        self.key.write_text("fixture-admin-key")
+        with patch.object(server, "openai_credit_spend", side_effect=AssertionError("archived costs must not be fetched")):
+            self.assertEqual(list(self.providers()), ["anthropic"])
+        self.data = json.loads(self.config.read_text())
+        self.data["archived_providers"]["openai"]["label"] = "sk-ant-oat01-fixture"
+        self.save_config()
+        self.assertNotIn("sk-ant-", json.dumps(server.fetch_credits()))
+
+    def test_archive_restore_unknown_and_conflicting_ids_never_overwrite(self):
+        before = self.config.read_bytes()
+        for path in ("/api/credits/providers/archive", "/api/credits/providers/restore"):
+            for update in ({}, {"id": None}, {"id": []}, {"id": "unknown"}):
+                self.assertEqual(self.post_json(path, update), (400, {"ok": False, "error": "Unknown provider."}))
+                self.assertEqual(self.config.read_bytes(), before)
+        self.data["archived_providers"] = {"openai": {"fixture": "preserve"}}
+        self.save_config()
+        before = self.config.read_bytes()
+        for path in ("/api/credits/providers/archive", "/api/credits/providers/restore"):
+            self.assertEqual(self.post_json(path, {"id": "openai"})[0], 400)
+            self.assertEqual(self.config.read_bytes(), before)
+
+    def test_provider_mutations_offline_refuse_before_reading_or_backing_up(self):
+        operations = (("/api/credits/providers", {"type": "openai", "label": "Widget", "balance": 10}),
+                      ("/api/credits/providers/archive", {"id": "openai"}),
+                      ("/api/credits/providers/restore", {"id": "openai"}))
+        self.config.write_bytes(b"")
+        for path, update in operations:
+            with patch.object(Path, "read_text", side_effect=AssertionError("offline config must not be read")):
+                self.assertEqual(self.post_json(path, update), (409, {"ok": False, "error": "config offline"}))
+            self.assertEqual(self.config.read_bytes(), b"")
+            self.assertEqual(list(self.home.glob("credits.json.bak-*")), [])
+        self.config.rename(self.home / "offline-config")
+        for path, update in operations:
+            self.assertEqual(self.post_json(path, update), (409, {"ok": False, "error": "config offline"}))
+            self.assertFalse(self.config.exists())
+
+    def test_provider_mutations_bad_config_or_failed_replace_preserve_original(self):
+        operations = (("/api/credits/providers", {"type": "openai", "label": "Widget", "balance": 10}),
+                      ("/api/credits/providers/archive", {"id": "openai"}),
+                      ("/api/credits/providers/restore", {"id": "archived"}))
+        for content in ("broken", "[]", "null", '{}', '{"providers": []}'):
+            self.config.write_text(content)
+            for path, update in operations:
+                self.assertEqual(self.post_json(path, update), (400, {"ok": False, "error": "config unreadable"}))
+                self.assertEqual(self.config.read_text(), content)
+        self.data["archived_providers"] = {"archived": {"label": "Fixture", "archived_at": "2026-11-01"}}
+        self.data["providers"]["openai"]["added_in_widget"] = True
+        self.save_config()
+        before = self.config.read_bytes()
+        for path, update in operations:
+            with patch.object(server.os, "replace", side_effect=OSError("private failure")), \
+                    patch.object(Path, "unlink", side_effect=AssertionError("failed writes must not delete files")):
+                self.assertEqual(self.post_json(path, update), (400, {"ok": False, "error": "config unwritable"}))
+            self.assertEqual(self.config.read_bytes(), before)
+            self.assertEqual(self.config.with_name("credits.json.bak-2026-11-24").read_bytes(), before)
+            self.assertEqual(list(self.home.glob("credits.json.*.tmp")), [])
+        self.assertEqual(len(list(self.home.glob("credits.json.*.failed"))), len(operations))
+
+    def test_provider_mutations_require_guard_and_bounded_json_objects(self):
+        before = self.config.read_bytes()
+        for path in ("/api/credits/providers", "/api/credits/providers/archive", "/api/credits/providers/restore"):
+            for headers in ({"Host": "localhost"}, {"Host": "outside.example", "X-Widget": "1"},
+                            {"Host": "localhost", "X-Widget": "1", "Origin": "http://localhost"}):
+                self.assertEqual(self.post_json(path, {}, headers), (403, {"ok": False, "error": "forbidden"}))
+            for body, length in ((b"[]", "2"), (b"null", "4"), (b"broken", "6"), (b"\xff", "1"),
+                                 (b"{}", "4097"), (b"{}", "-1"), (b"{}", "invalid"), (b"{}", "0"), (b"{}", "3")):
+                headers = {"Host": "localhost", "X-Widget": "1", "Content-Length": length}
+                self.assertEqual(self.request("POST", path, headers, body), (400, b'{"ok":false,"error":"invalid body"}'))
+        self.assertEqual(self.config.read_bytes(), before)
+
+    def test_concurrent_credit_provider_add_and_archive_preserve_each_mutation(self):
+        self.data["providers"]["openai"]["added_in_widget"] = True
+        self.save_config()
+        before = self.config.read_bytes()
+        start = threading.Event()
+        results = []
+        operations = (("/api/credits/providers", {"type": "openai", "label": "Widget One", "balance": 10}),
+                      ("/api/credits/providers", {"type": "anthropic", "label": "Widget.One", "balance": 20}),
+                      ("/api/credits/providers/archive", {"id": "openai"}))
+        def mutate(path, update):
+            start.wait(timeout=2)
+            results.append(self.post_json(path, update))
+        threads = [threading.Thread(target=mutate, args=operation, daemon=True) for operation in operations]
+        for thread in threads:
+            thread.start()
+        start.set()
+        for thread in threads:
+            thread.join(timeout=5)
+            self.assertFalse(thread.is_alive())
+        self.assertEqual([code for code, _ in results], [200, 200, 200])
+        saved = json.loads(self.config.read_text())
+        self.assertEqual(set(saved["providers"]), {"anthropic", "app_widget-one", "app_widget-one-2"})
+        self.assertEqual(set(saved["archived_providers"]), {"openai"})
+        self.assertEqual(sorted(saved["providers"][key]["anchor"]["remaining"] for key in
+                                ("app_widget-one", "app_widget-one-2")), [10, 20])
+        self.assertEqual(self.config.with_name("credits.json.bak-2026-11-24").read_bytes(), before)
 
     def recurring_grant(self, provider="openai", expires="2026-12-06T00:00:00+07:00"):
         self.clean_ledgers()
@@ -1546,7 +2260,8 @@ class CreditsTests(unittest.TestCase):
         self.assertNotIn("private upstream error", json.dumps(body))
         self.assertNotIn("costs_day_baseline", json.loads(self.config.read_text())["providers"]["openai"]["anchor"])
         self.assertEqual(body["provider"]["remaining"], 42)
-        self.assertEqual(body["provider"]["spend_source"], "ledger_partial")
+        self.assertEqual(body["provider"]["spend_source"], "ledger")
+        self.assertIn("Upper bound:", body["provider"]["note"])
 
     def test_post_empty_or_missing_config_is_offline_without_reading_or_writing(self):
         self.config.write_bytes(b"")
@@ -1649,7 +2364,7 @@ class CreditsTests(unittest.TestCase):
                 self.save_config()
                 row = self.providers()["openai"]
                 self.assertEqual(row["spent_since_anchor"], expected)
-                self.assertEqual(row["spend_source"], "costs_api")
+                self.assertEqual(row["spend_source"], "openai_costs")
         self.assertEqual(self.urlopen.call_count, 4)
         self.assertEqual(server.openai_credit_spend(anchor, 0), 12)
         self.assertEqual(self.urlopen.call_count, 4)
@@ -1664,7 +2379,8 @@ class CreditsTests(unittest.TestCase):
         self.assertAlmostEqual(claude["remaining"], 197.4)
         self.assertEqual(claude["granted"], 200)
         self.assertEqual(claude["extra"], 9.07)
-        self.assertEqual(claude["spend_source"], "ledger_partial")
+        self.assertEqual(claude["spend_source"], "ledger")
+        self.assertIn("Upper bound:", claude["note"])
         self.assertEqual(claude["type"], "anthropic")
         self.assertEqual(openai["type"], "openai")
         self.assertEqual(claude["anchor_at"], self.anchor)
@@ -1676,7 +2392,8 @@ class CreditsTests(unittest.TestCase):
 
     def test_null_cost_is_explicitly_partial_upper_bound(self):
         row = self.providers()["openai"]
-        self.assertEqual(row["spend_source"], "ledger_partial")
+        self.assertEqual(row["spend_source"], "ledger")
+        self.assertIn("Upper bound:", row["note"])
         self.assertEqual(row["spent_since_anchor"], 1.25)
         self.assertAlmostEqual(row["remaining"], 88.83)
         self.assertIn("unknown cost", row["note"])
@@ -1687,7 +2404,7 @@ class CreditsTests(unittest.TestCase):
         pages = [self.cost_page(2.25, 0.5, has_more=True, next_page="page two/+"), self.cost_page(1)]
         self.urlopen.side_effect = lambda *args, **kwargs: Response(pages.pop(0))
         row = self.providers()["openai"]
-        self.assertEqual(row["spend_source"], "costs_api")
+        self.assertEqual(row["spend_source"], "openai_costs")
         self.assertEqual(row["spent_since_anchor"], 3.75)
         self.assertAlmostEqual(row["remaining"], 86.33)
         self.assertNotIn("unknown cost", row["note"])
@@ -1727,7 +2444,8 @@ class CreditsTests(unittest.TestCase):
                 code, body = self.request("GET", "/api/credits")
                 self.assertEqual(code, 200)
                 row = json.loads(body)["providers"][1]
-                self.assertEqual(row["spend_source"], "ledger_partial")
+                self.assertEqual(row["spend_source"], "ledger")
+                self.assertIn("Upper bound:", row["note"])
                 self.assertEqual(row["spent_since_anchor"], 1.25)
                 self.assertNotIn(b"fixture-admin-key", body)
 
@@ -1750,12 +2468,12 @@ class CreditsTests(unittest.TestCase):
         self.assertEqual(row["remaining"], 0)
         self.assertIsNone(row["next_expiry"])
         self.config.unlink()
-        self.assertEqual(json.loads(self.request("GET", "/api/credits")[1]), {"providers": []})
+        self.assertEqual(json.loads(self.request("GET", "/api/credits")[1]), {"providers": [], "archived": []})
 
     def test_credits_host_guard_and_bad_config(self):
         self.assertEqual(self.request("GET", "/api/credits", {"Host": "attacker.example"})[0], 403)
         self.config.write_text("malformed")
-        self.assertEqual(self.request("GET", "/api/credits"), (200, b'{"providers":[],"error":"config unreadable"}'))
+        self.assertEqual(self.request("GET", "/api/credits"), (200, b'{"providers":[],"archived":[],"error":"config unreadable"}'))
 
     def test_default_config_and_ledger_directories(self):
         fleet = self.home / "Dropbox/Macbook Pro/Happlen/agents/infra/fleet/api-credits"
@@ -1813,6 +2531,7 @@ class CreditsTests(unittest.TestCase):
         row = self.providers()["anthropic"]
         self.assertEqual(row["spent_since_anchor"], 1)
         self.assertEqual(row["spend_source"], "ledger")
+        self.assertNotIn("Upper bound:", row["note"])
         self.assertAlmostEqual(row["remaining"], 198.95)
         self.assertEqual(row["next_expiry"], {"date": "2026-12-09T00:00:00Z", "amount": 198.95})
         self.assertEqual(row["granted"], 200)
@@ -1854,6 +2573,7 @@ class CreditsTests(unittest.TestCase):
         self.assertAlmostEqual(sum(row["spent_by_tool"].values()), row["spent_since_anchor"])
         self.assertAlmostEqual(row["remaining"], 13.05)
         self.assertEqual(row["spend_source"], "ledger")
+        self.assertNotIn("Upper bound:", row["note"])
         self.assertAlmostEqual(row["next_expiry"]["amount"], 13.05)
         self.assertEqual(row["extra"], 9.07)
 
@@ -1890,6 +2610,7 @@ class CreditsTests(unittest.TestCase):
                 self.assertEqual(row["spent_since_anchor"], sum(tools.values()))
                 self.assertEqual(row["anchor_balance"], providers[identifier]["anchor"]["promo_remaining"])
                 self.assertEqual(row["spend_source"], "ledger")
+                self.assertNotIn("Upper bound:", row["note"])
         self.assertEqual(rows["anthropic_mahidol"]["org"], mahidol["org"])
         self.assertAlmostEqual(rows["anthropic_mahidol"]["remaining"], 402.77)
 
@@ -1901,12 +2622,15 @@ class CreditsTests(unittest.TestCase):
                 self.write_ledger([self.account_entry("anthropic-pho", None, tool=tool),
                                    self.account_entry("anthropic-pho", 1.25, tool=tool)])
                 rows = self.providers()
-                self.assertEqual(rows["anthropic_pho"]["spend_source"], "ledger_partial")
+                self.assertEqual(rows["anthropic_pho"]["spend_source"], "ledger")
+                self.assertIn("Upper bound:", rows["anthropic_pho"]["note"])
                 self.assertEqual(rows["anthropic_pho"]["spent_by_tool"], {tool: 1.25})
                 self.assertEqual(rows["anthropic_pho"]["spent_since_anchor"], 1.25)
                 self.assertEqual(rows["anthropic"]["spend_source"], "ledger")
+                self.assertNotIn("Upper bound:", rows["anthropic"]["note"])
                 self.assertEqual(rows["anthropic"]["spent_by_tool"], {})
                 self.assertEqual(rows["openai"]["spend_source"], "ledger")
+                self.assertNotIn("Upper bound:", rows["openai"]["note"])
 
     def test_credit_org_is_optional_and_openai_anchor_balance_is_metadata_only(self):
         for org in (None, "", 17, [], {}, True):
@@ -1948,7 +2672,8 @@ class CreditsTests(unittest.TestCase):
                 self.clean_ledgers()
                 (self.dirs[0] / "bad.jsonl").write_text(content)
                 for row in self.providers().values():
-                    self.assertEqual(row["spend_source"], "ledger_partial")
+                    self.assertEqual(row["spend_source"], "ledger")
+                    self.assertIn("Upper bound:", row["note"])
                     self.assertEqual(row["spent_since_anchor"], 0)
 
     def test_invalid_cost_or_timestamp_is_ignored_and_marks_affected_provider_partial(self):
@@ -1962,9 +2687,11 @@ class CreditsTests(unittest.TestCase):
                 self.clean_ledgers()
                 self.write_ledger([json.dumps(entry)])
                 rows = self.providers()
-                self.assertEqual(rows["openai"]["spend_source"], "ledger_partial")
+                self.assertEqual(rows["openai"]["spend_source"], "ledger")
+                self.assertIn("Upper bound:", rows["openai"]["note"])
                 self.assertEqual(rows["openai"]["spent_since_anchor"], 0)
                 self.assertEqual(rows["anthropic"]["spend_source"], "ledger")
+                self.assertNotIn("Upper bound:", rows["anthropic"]["note"])
 
     def test_timestamps_normalize_on_python_39_and_date_only_is_bangkok(self):
         expected = datetime(2026, 11, 21, 0, 0, tzinfo=timezone.utc).timestamp()
@@ -1998,7 +2725,8 @@ class CreditsTests(unittest.TestCase):
         self.write_ledger([json.dumps(entry), json.dumps({**entry, "ts": "invalid"}),
                            json.dumps({**entry, "usd": -2})])
         row = self.providers()["openai"]
-        self.assertEqual((row["spent_since_anchor"], row["spend_source"]), (3, "ledger_partial"))
+        self.assertEqual((row["spent_since_anchor"], row["spend_source"]), (3, "ledger"))
+        self.assertIn("Upper bound:", row["note"])
 
     def test_costs_failure_is_cached_five_minutes_and_network_does_not_hold_lock(self):
         self.key.write_text("fixture-admin-key")
@@ -2010,14 +2738,15 @@ class CreditsTests(unittest.TestCase):
                 server._credits_lock.release()
             raise URLError("fixture failure")
         self.urlopen.side_effect = fail
-        self.assertEqual(self.providers()["openai"]["spend_source"], "ledger_partial")
+        self.assertEqual(self.providers()["openai"]["spend_source"], "ledger")
+        self.assertIn("Upper bound:", self.providers()["openai"]["note"])
         self.assertEqual(lock_available, [True])
         self.clock.return_value += 299
         self.providers()
         self.assertEqual(self.urlopen.call_count, 1)
         self.clock.return_value += 1
         self.urlopen.side_effect = lambda *args, **kwargs: Response(self.cost_page(0))
-        self.assertEqual(self.providers()["openai"]["spend_source"], "costs_api")
+        self.assertEqual(self.providers()["openai"]["spend_source"], "openai_costs")
         self.assertEqual(self.urlopen.call_count, 2)
 
     def test_costs_excludes_old_buckets_and_non_usd_amounts(self):
@@ -2046,7 +2775,8 @@ class CreditsTests(unittest.TestCase):
         opener = server.urllib.request.build_opener(server.NoCreditRedirects(), RedirectTransport())
         with patch.object(server, "_credits_opener", opener):
             row = self.providers()["openai"]
-        self.assertEqual(row["spend_source"], "ledger_partial")
+        self.assertEqual(row["spend_source"], "ledger")
+        self.assertIn("Upper bound:", row["note"])
         self.assertEqual(len(requests), 1)
         self.assertEqual(urlparse(requests[0].full_url).hostname, "api.openai.com")
 
@@ -2077,7 +2807,7 @@ class CreditsTests(unittest.TestCase):
                 self.config.write_text(content)
                 code, body = self.request("GET", "/api/credits")
                 self.assertEqual(code, 200)
-                self.assertEqual(json.loads(body), {"providers": [], "error": "config unreadable"})
+                self.assertEqual(json.loads(body), {"providers": [], "archived": [], "error": "config unreadable"})
 
     def add_claude_organization(self):
         original = self.data["providers"]["anthropic"]
@@ -2113,6 +2843,7 @@ class CreditsTests(unittest.TestCase):
         for row, expected in zip(rows, (196.7, 197, 88.58)):
             self.assertAlmostEqual(row["remaining"], expected)
             self.assertEqual(row["spend_source"], "ledger")
+            self.assertNotIn("Upper bound:", row["note"])
             self.assertAlmostEqual(row["next_expiry"]["amount"], expected if row["type"] == "anthropic" else 27.17)
         self.assertEqual(rows[0]["extra"], 9.07)
         self.assertEqual(rows[1]["extra"], 1.5)
@@ -2147,6 +2878,7 @@ class CreditsTests(unittest.TestCase):
         self.assertEqual(rows["api-budget"]["type"], "openai")
         self.assertAlmostEqual(rows["api-budget"]["remaining"], 87.08)
         self.assertEqual(rows["api-budget"]["spend_source"], "ledger")
+        self.assertNotIn("Upper bound:", rows["api-budget"]["note"])
 
     def test_custom_openai_id_still_prefers_costs_api_and_falls_back_to_ledger(self):
         openai = self.data["providers"].pop("openai")
@@ -2155,13 +2887,14 @@ class CreditsTests(unittest.TestCase):
         self.key.write_text("fixture-admin-key")
         self.urlopen.side_effect = lambda *args, **kwargs: Response(self.cost_page(2))
         row = self.providers()["api-budget"]
-        self.assertEqual(row["spend_source"], "costs_api")
+        self.assertEqual(row["spend_source"], "openai_costs")
         self.assertEqual(row["spent_since_anchor"], 2)
         self.assertAlmostEqual(row["remaining"], 88.08)
         self.clock.return_value += server.COSTS_CACHE_SECONDS
         self.urlopen.side_effect = URLError("fixture failure")
         row = self.providers()["api-budget"]
-        self.assertEqual(row["spend_source"], "ledger_partial")
+        self.assertEqual(row["spend_source"], "ledger")
+        self.assertIn("Upper bound:", row["note"])
         self.assertEqual(row["spent_since_anchor"], 1.25)
         self.assertAlmostEqual(row["remaining"], 88.83)
 
@@ -2184,14 +2917,20 @@ class CreditsTests(unittest.TestCase):
         self.add_claude_organization()
         self.write_ledger([self.account_entry("anthropic-pho", None), self.entry("anthropic", 2)])
         rows = self.providers()
-        self.assertEqual(rows["anthropic_pho"]["spend_source"], "ledger_partial")
+        self.assertEqual(rows["anthropic_pho"]["spend_source"], "ledger")
+        self.assertIn("Upper bound:", rows["anthropic_pho"]["note"])
         self.assertEqual(rows["anthropic"]["spend_source"], "ledger")
+        self.assertNotIn("Upper bound:", rows["anthropic"]["note"])
         self.assertEqual(rows["openai"]["spend_source"], "ledger")
+        self.assertNotIn("Upper bound:", rows["openai"]["note"])
         self.write_ledger([self.account_entry(None, 1)])
         rows = self.providers()
-        self.assertEqual(rows["anthropic"]["spend_source"], "ledger_partial")
-        self.assertEqual(rows["anthropic_pho"]["spend_source"], "ledger_partial")
+        self.assertEqual(rows["anthropic"]["spend_source"], "ledger")
+        self.assertIn("Upper bound:", rows["anthropic"]["note"])
+        self.assertEqual(rows["anthropic_pho"]["spend_source"], "ledger")
+        self.assertIn("Upper bound:", rows["anthropic_pho"]["note"])
         self.assertEqual(rows["openai"]["spend_source"], "ledger")
+        self.assertNotIn("Upper bound:", rows["openai"]["note"])
 
     def test_custom_claude_provider_expiry_keeps_purchased_extra(self):
         self.add_claude_organization()
@@ -2218,7 +2957,7 @@ class CreditsTests(unittest.TestCase):
                 self.data["providers"]["anthropic_pho"] = second
                 self.save_config()
                 rows = self.providers()
-                expected = {"id": "anthropic_pho", "console": original["console"], "error": reason,
+                expected = {"id": "anthropic_pho", "console": original["console"], "error": reason, "removable": False,
                             "label": second["label"] if isinstance(second["label"], str) else "anthropic_pho"}
                 if expected_type is not None:
                     expected["type"] = expected_type
@@ -2233,7 +2972,7 @@ class CreditsTests(unittest.TestCase):
         self.save_config()
         self.assertEqual(self.providers()["anthropic_pho"], {
             "id": "anthropic_pho", "label": "Claude API · pho", "console": second["console"],
-            "error": "invalid type"})
+            "error": "invalid type", "removable": False})
 
     def test_invalid_explicit_type_never_falls_back_to_a_known_provider_id(self):
         for provider in ("anthropic", "openai"):
@@ -2243,14 +2982,14 @@ class CreditsTests(unittest.TestCase):
             with self.subTest(provider=provider):
                 self.assertEqual(self.providers()[provider], {
                     "id": provider, "label": data["label"], "console": data["console"],
-                    "error": "invalid type"})
+                    "error": "invalid type", "removable": False})
             data.pop("type")
 
     def test_error_label_without_configured_string_uses_id(self):
         self.data["providers"]["anthropic"] = None
         self.save_config()
         self.assertEqual(self.providers()["anthropic"], {
-            "id": "anthropic", "type": "anthropic", "label": "anthropic", "error": "invalid provider"})
+            "id": "anthropic", "type": "anthropic", "label": "anthropic", "error": "invalid provider", "removable": False})
 
     def test_ledger_ids_are_scoped_by_provider_and_account_and_deduplicated_across_dirs(self):
         self.clean_ledgers()

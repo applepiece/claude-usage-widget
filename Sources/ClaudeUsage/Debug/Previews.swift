@@ -10,7 +10,7 @@ func sampleAccounts(now: Date = Date()) -> [UsageAccount] {
                   kind: kind, scope: model.map { LimitScope(model: LimitModel(displayName: $0)) })
     }
     return [
-        UsageAccount(id: "pho", label: "pho", email: "kriengkrai.pho@gmail.com", plan: "max",
+        UsageAccount(id: "personal", label: "personal", email: "personal@example.com", plan: "max",
                      source: "keychain", machineLogin: true, fiveHour: limit(15, hours: 3),
                      sevenDay: limit(82, hours: 96), limits: [
                         limit(15, hours: 3, kind: "session"),
@@ -19,19 +19,19 @@ func sampleAccounts(now: Date = Date()) -> [UsageAccount] {
                         limit(63, hours: 96, kind: "weekly_scoped", model: "Opus"),
                         LimitInfo(kind: "extra_usage", percent: 12),
                      ], fetchedAt: now.timeIntervalSince1970, provider: .claude),
-        UsageAccount(id: "kkpk", label: "kkpk", email: "kkpk@example.com", plan: "max",
+        UsageAccount(id: "work", label: "work", email: "work@example.com", plan: "max",
                      fiveHour: limit(0, hours: 5), sevenDay: limit(37, hours: 120),
                      fetchedAt: now.timeIntervalSince1970, provider: .claude),
-        UsageAccount(id: "mahidol", label: "mahidol", email: "mahidol@example.com", plan: "team",
+        UsageAccount(id: "team", label: "team", email: "team@example.com", plan: "team",
                      fiveHour: limit(4, hours: 4), fetchedAt: now.timeIntervalSince1970, provider: .claude),
-        UsageAccount(id: "codex-pro", label: "pro", email: "pro@example.com", plan: "pro lite",
+        UsageAccount(id: "codex-work", label: "work", email: "pro@example.com", plan: "pro lite",
                      source: "codex", sevenDay: limit(12, hours: 96), fetchedAt: now.timeIntervalSince1970,
                      provider: .codex, asOf: now.timeIntervalSince1970 - 120, quotaSource: "live"),
-        UsageAccount(id: "codex-edu", label: "edu", email: "edu@example.com", plan: "edu",
+        UsageAccount(id: "codex-personal", label: "personal", email: "edu@example.com", plan: "edu",
                      source: "codex", fiveHour: limit(1, hours: 4), sevenDay: limit(0, hours: 168),
                      fetchedAt: now.timeIntervalSince1970, provider: .codex,
                      asOf: now.timeIntervalSince1970, quotaSource: "live"),
-        UsageAccount(id: "gemini-pho", label: "pho", source: "gemini",
+        UsageAccount(id: "gemini-personal", label: "personal", source: "gemini",
                      fiveHour: limit(1, hours: 5), sevenDay: limit(1, hours: 168), limits: [
                         limit(1, hours: 5, kind: "session"),
                         limit(1, hours: 168, kind: "weekly_all"),
@@ -39,7 +39,7 @@ func sampleAccounts(now: Date = Date()) -> [UsageAccount] {
                                   scope: LimitScope(model: LimitModel(displayName: "Claude and GPT models"))),
                      ], fetchedAt: now.timeIntervalSince1970, expiresAt: "2026-12-19", provider: .gemini,
                      asOf: now.timeIntervalSince1970, quotaSource: "live"),
-        UsageAccount(id: "gemini-apple", label: "apple", source: "gemini",
+        UsageAccount(id: "gemini-work", label: "work", source: "gemini",
                      state: .tokenRejected, provider: .gemini),
     ]
 }
@@ -150,7 +150,7 @@ func renderPreview(kind: String, path: String, dark: Bool, signedOut: Bool, two:
         var rejected = samples; rejected[4].state = .tokenRejected
         canvas.statusRows.append(("all · codex rejected", StatusTitle(accounts: rejected, shortNames: names)))
         canvas.statusRows.append(("six Thai characters", StatusTitle(
-            accounts: [samples[0]], shortNames: ["pho": "กิขีคุฆูง่จ้"])))
+            accounts: [samples[0]], shortNames: ["personal": "กิขีคุฆูง่จ้"])))
         canvas.statusRows.append(("percentage off", StatusTitle(accounts: samples, numbers: false)))
     case "--preview-widget":
         let slots = UsageMetric.defaultSlots
@@ -175,7 +175,7 @@ func renderPreview(kind: String, path: String, dark: Bool, signedOut: Bool, two:
         // Registration defaults are volatile: previewing never changes the
         // user's selected accounts or their saved menu preferences.
         guard let defaults = UserDefaults(suiteName: "ClaudeUsage.preview." + UUID().uuidString) else { return 1 }
-        defaults.register(defaults: ["primaryAccount": "pho", "secondaryAccount": "codex-pro"])
+        defaults.register(defaults: ["primaryAccount": "personal", "secondaryAccount": "codex-work"])
         let delegate = AppDelegate(preferences: Preferences(defaults))
         delegate.accounts = signedOut ? [] : samples
         delegate.model.creditSnapshot = CreditSnapshot(providers: CreditSamples.providers(now: previewNow), updatedAt: previewNow)

@@ -179,13 +179,16 @@ public struct UsageAccount: Decodable, Sendable {
     public var provider: Provider
     public var asOf: Double?
     public var quotaSource: String?
+    public var removable: Bool
+    public var origin: String
 
     public init(id: String, label: String, email: String? = nil, plan: String? = nil,
                 source: String = "token", machineLogin: Bool = false,
                 fiveHour: LimitInfo? = nil, sevenDay: LimitInfo? = nil,
                 limits: [LimitInfo]? = nil, state: AccountState = .ok,
                 fetchedAt: Double? = nil, expiresAt: String? = nil,
-                provider: Provider = .claude, asOf: Double? = nil, quotaSource: String? = nil) {
+                provider: Provider = .claude, asOf: Double? = nil, quotaSource: String? = nil,
+                removable: Bool = false, origin: String = "envoy") {
         self.id = id
         self.label = label
         self.email = email
@@ -201,10 +204,12 @@ public struct UsageAccount: Decodable, Sendable {
         self.provider = provider
         self.asOf = asOf
         self.quotaSource = quotaSource
+        self.removable = removable
+        self.origin = origin
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, label, email, plan, source, limits, state, provider
+        case id, label, email, plan, source, limits, state, provider, removable, origin
         case machineLogin = "machine_login"
         case fiveHour = "five_hour"
         case sevenDay = "seven_day"
@@ -231,6 +236,8 @@ public struct UsageAccount: Decodable, Sendable {
         provider = try values.decodeIfPresent(Provider.self, forKey: .provider) ?? .claude
         asOf = try values.decodeIfPresent(Double.self, forKey: .asOf)
         quotaSource = try values.decodeIfPresent(String.self, forKey: .quotaSource)
+        removable = try values.decodeIfPresent(Bool.self, forKey: .removable) ?? false
+        origin = try values.decodeIfPresent(String.self, forKey: .origin) ?? "envoy"
     }
 
     public var isCodex: Bool { provider == .codex }

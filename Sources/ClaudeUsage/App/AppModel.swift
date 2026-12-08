@@ -6,7 +6,24 @@ import UsageKit
 final class AppModel {
     var accounts: [UsageAccount] = []
     var creditSnapshot = CreditSnapshot()
-    var credits: [CreditProvider] { creditSnapshot.providers }
+    var credits: [CreditProvider] {
+        _ = preferencesRevision
+        return creditSnapshot.providers.filter { !preferences.hiddenCreditIDs.contains($0.id) }
+    }
+    var visibleAccounts: [UsageAccount] {
+        _ = preferencesRevision
+        return preferences.visibleAccounts(in: accounts)
+    }
+    var hiddenAccounts: [UsageAccount] {
+        _ = preferencesRevision
+        return accounts.filter { preferences.hiddenAccountIDs.contains($0.id) }
+    }
+    var hiddenCredits: [CreditProvider] {
+        _ = preferencesRevision
+        return creditSnapshot.providers.filter { preferences.hiddenCreditIDs.contains($0.id) }
+    }
+    var accountSheet: AccountSheet?
+    var shortNameAccountID: String?
     var creditsUpdatedAt: Date? { creditSnapshot.updatedAt }
     var refreshing = false
     var lastUpdate: Date?
@@ -17,6 +34,10 @@ final class AppModel {
     @ObservationIgnored var widgetAction: (Bool) -> Void = { _ in }
     @ObservationIgnored var refreshAction: () -> Void = {}
     @ObservationIgnored var signInAction: () -> Void = {}
+    @ObservationIgnored var managementAction: (UsageClient.ManagementRequest) async -> String? = { _ in
+        String(localized: "Could not reach the local usage server. Please try again.")
+    }
+    @ObservationIgnored var shortNameWindowAction: (NSWindow) -> Void = { _ in }
     @ObservationIgnored var signOutAction: () -> Void = {}
 
     init(preferences: Preferences, isQA: Bool) {
@@ -77,6 +98,28 @@ final class AppModel {
     func setSecondary(_ id: String) {
         preferences.setSecondary(id, in: accounts)
         preferencesRevision += 1
+    }
+
+    func setHidden(_ hidden: Bool, accountID: String) {
+        preferences.setHidden(hidden, accountID: accountID, in: accounts)
+        preferencesRevision += 1
+    }
+
+    func setHidden(_ hidden: Bool, creditID: String) {
+        preferences.setHidden(hidden, creditID: creditID)
+        preferencesRevision += 1
+    }
+
+    func save(_ change: UsageClient.ManagementRequest) async -> String? {
+        guard !isQA else { return nil }
+        let error = await managementAction(change)
+        if error == nil, case let .removeAccount(id) = change {
+            preferences.removeAccount(id)
+            accounts.removeAll { $0.id == id }
+            if shortNameAccountID == id { shortNameAccountID = nil }
+            preferencesRevision += 1
+        }
+        return error
     }
 
     func setWidgetVisible(_ visible: Bool) { widgetAction(visible) }

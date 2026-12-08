@@ -19,7 +19,7 @@ extension AppDelegate: NSMenuDelegate {
         menu.font = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .regular)
         menu.delegate = self
         for item in UsageMenuViews.items(account: model.primary, now: now) { menu.addItem(item) }
-        if accounts.isEmpty {
+        if model.visibleAccounts.isEmpty {
             menu.addItem(action(String(localized: "Sign In to Claude…"), #selector(startLogin)))
         }
         let accountAnchor = NSMenuItem.separator()
@@ -41,8 +41,8 @@ extension AppDelegate: NSMenuDelegate {
         return menu
     }
 
-    func updateAccountMenu(in menu: NSMenu, now: Date = Date()) {
-        if trackingMenu === menu,
+    func updateAccountMenu(in menu: NSMenu, now: Date = Date(), force: Bool = false) {
+        if !force, trackingMenu === menu,
            let caption = menu.items.first(where: { $0.identifier?.rawValue == "accounts.row.caption" }),
            let state = caption.representedObject as? AccountMenuState, state == preferences.accountMenuState {
             return
@@ -50,7 +50,7 @@ extension AppDelegate: NSMenuDelegate {
         for item in menu.items where item.identifier?.rawValue.hasPrefix("accounts.row.") == true {
             menu.removeItem(item)
         }
-        guard accounts.count >= 2,
+        guard model.visibleAccounts.count >= 2,
               let anchor = menu.items.first(where: { $0.identifier?.rawValue == "accounts.anchor" }) else { return }
         let slots = preferences.barSlots
         var index = menu.index(of: anchor) + 1
@@ -65,7 +65,7 @@ extension AppDelegate: NSMenuDelegate {
         caption.representedObject = preferences.accountMenuState
         caption.setAccessibilityLabel(slots.map(\.title).joined(separator: ", "))
         insert(caption, id: "caption")
-        let ordered = accountsByProvider(accounts)
+        let ordered = accountsByProvider(model.visibleAccounts)
         for account in ordered {
             let item = action(account.label, #selector(makePrimary(_:)), value: account.id,
                               checked: account.id == model.primary?.id)

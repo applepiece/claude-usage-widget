@@ -170,4 +170,19 @@ struct CreditCardTests {
         #expect(samples.map { card($0).statusKind } == [.estimated, .partial, .stale, .ok])
         #expect(samples.allSatisfy { !($0.org ?? "").contains("@") && !($0.account ?? "").contains("@") })
     }
+
+    @Test func settingsSummaryReusesCardAmountAndRenewalWithoutGrantOrProvenance() {
+        let exact = card(provider())
+        #expect(exact.balanceSummary == exact.amountLine)
+        let estimated = card(provider(estimated: true))
+        #expect(estimated.balanceSummary == "≈$75.00 left")
+        let renewal = CreditExpiry(date: "2027-01-06", amount: 100)
+        let renewed = card(provider(renews: renewal))
+        #expect(renewed.balanceSummary == "$75.00 left · renews 6 Jan (in 30 days)")
+        #expect(!renewed.balanceSummary.contains("of $100"))
+        #expect(!renewed.balanceSummary.contains(renewed.statusText))
+        let expiry = card(provider(expiry: CreditExpiry(date: "2026-12-09", amount: 100)))
+        #expect(expiry.balanceSummary == "$75.00 left · expires 9 Dec (in 2 days)")
+    }
+
 }
