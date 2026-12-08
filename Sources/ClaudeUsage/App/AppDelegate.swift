@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var settingsController: SettingsWindowController?
     var trackingMenu: NSMenu?
     var qaReadySent = false
+    var qaWindow: NSWindow?
     var defaultsUpdatePending = false
     var accountsLoaded = false
     var sizingWidget = false
@@ -30,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     var refreshPending = false
     var creditsRefreshing = false
+    var creditsRefreshPending = false
     var switchWatch: Timer?
     var previous: [String: UsageAccount] = [:]
     var danceEnds: [String: Date] = [:]
@@ -340,11 +342,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func refreshCredits(force: Bool = false) {
-        guard !qa.enabled, !creditsRefreshing else { return }
+        guard !qa.enabled else { return }
+        if creditsRefreshing {
+            if force { creditsRefreshPending = true }
+            return
+        }
         if !force, let updatedAt = model.creditsUpdatedAt, Date().timeIntervalSince(updatedAt) <= 600 { return }
         creditsRefreshing = true
         Task {
-            defer { creditsRefreshing = false }
+            defer {
+                creditsRefreshing = false
+                if creditsRefreshPending {
+                    creditsRefreshPending = false
+                    refreshCredits(force: true)
+                }
+            }
             // Keep both the last snapshot and its age after a transport/decode failure.
             model.creditSnapshot.receive(await client.credits(), now: Date())
             if let menu = trackingMenu { updateCreditsMenu(in: menu) }

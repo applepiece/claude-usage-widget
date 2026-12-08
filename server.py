@@ -6,6 +6,7 @@ account files. Refreshes the machine login, proxies its official usage endpoint,
 and caches minimal Messages probes for inference-only subscription tokens.
 Tokens never leave this process and are never logged or sent to the page.
 """
+import calendar
 import hashlib
 import json
 import math
@@ -16,6 +17,7 @@ import shlex
 import shutil
 import signal
 import subprocess
+import tempfile
 import threading
 import time
 import urllib.request
@@ -25,7 +27,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs, urlencode
 
-SERVER_VERSION = "3.3.1"
+SERVER_VERSION = "3.4.0"
 PORT = 8737
 SERVICE = "Claude Code-credentials"
 CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
@@ -1042,7 +1044,9 @@ def fetch_accounts():
 
 # API credits are independent of subscription accounts and their credentials.
 _credits_lock = threading.Lock()
+_credits_config_lock = threading.Lock()
 _costs_cache = {"at": 0.0, "key": None, "spent": None, "ttl": 0.0}
+CREDITS_TIMEZONE = timezone(timedelta(hours=7))
 COSTS_CACHE_SECONDS = 30 * 60
 COSTS_RETRY_SECONDS = 5 * 60
 PROMO_CREDIT_TOOLS = ("claude_api", "claude_api_agent", "research.mjs")
@@ -1050,6 +1054,10 @@ PROMO_CREDIT_TOOLS = ("claude_api", "claude_api_agent", "research.mjs")
 
 class CreditConfigError(ValueError):
     """A public, fixed diagnostic; never includes config or credential contents."""
+
+
+class CreditConfigOffline(CreditConfigError):
+    """A missing or online-only config must never be replaced with a new one."""
 
 
 class NoCreditRedirects(urllib.request.HTTPRedirectHandler):
@@ -1060,14 +1068,13 @@ class NoCreditRedirects(urllib.request.HTTPRedirectHandler):
 _credits_opener = urllib.request.build_opener(NoCreditRedirects())
 
 
-def credit_timestamp(value):
+def credit_datetime(value):
     """Normalize ISO timestamps before fromisoformat for Python 3.9 compatibility."""
     if not isinstance(value, str):
         raise ValueError("invalid timestamp")
     value = value.strip()
     if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
-        return datetime.fromisoformat(value).replace(
-            tzinfo=timezone(timedelta(hours=7))).timestamp()
+        return datetime.fromisoformat(value).replace(tzinfo=CREDITS_TIMEZONE)
     value = re.sub(r"Z$", "+00:00", value)
     value = re.sub(r"([+-]\d{2})(\d{2})$", r"\1:\2", value)
     value = re.sub(r"(\d{2}:\d{2}:\d{2})[.,](\d+)",
@@ -1075,7 +1082,11 @@ def credit_timestamp(value):
     date = datetime.fromisoformat(value)
     if date.tzinfo is None:
         date = date.replace(tzinfo=timezone.utc)
-    return date.timestamp()
+    return date
+
+
+def credit_timestamp(value):
+    return credit_datetime(value).timestamp()
 
 
 def credit_number(value):
@@ -1154,19 +1165,21 @@ def credit_ledger_spend(providers):
             for provider, costs in totals.items()}
 
 
-def openai_credit_spend(anchor):
+def openai_credit_spend(anchor, costs_day_baseline=None, force=False):
     """Fetch without the cache lock or redirects; cache successes and failures."""
     try:
+        if costs_day_baseline is not None:
+            credit_number(costs_day_baseline)
         key_path = Path(os.environ.get("OPENAI_ADMIN_KEY_FILE",
                                       "~/.secrets/api-credits/openai-admin.key")).expanduser()
         key = key_path.read_text().strip()
         if not key or any(c.isspace() for c in key):
             return None
-    except (OSError, UnicodeError):
+    except (OSError, UnicodeError, ValueError, OverflowError):
         return None
-    cache_key = (anchor, hashlib.sha256(key.encode()).hexdigest())
+    cache_key = (anchor, costs_day_baseline, hashlib.sha256(key.encode()).hexdigest())
     with _credits_lock:
-        if (_costs_cache["key"] == cache_key
+        if (not force and _costs_cache["key"] == cache_key
                 and time.time() - _costs_cache["at"] < _costs_cache["ttl"]):
             return _costs_cache["spent"]
     spent = None
@@ -1184,13 +1197,21 @@ def openai_credit_spend(anchor):
             with _credits_opener.open(request, timeout=20) as response:
                 body = json.load(response)
             for bucket in body["data"]:
-                if credit_number(bucket["end_time"]) <= anchor:
+                end = credit_number(bucket["end_time"])
+                if end <= anchor:
                     continue
+                bucket_amounts = []
                 for result in bucket["results"]:
                     amount = result["amount"]
                     currency = amount.get("currency")
                     if isinstance(currency, str) and currency.lower() == "usd":
-                        amounts.append(credit_number(amount["value"]))
+                        bucket_amounts.append(credit_number(amount["value"]))
+                total = math.fsum(bucket_amounts)
+                if costs_day_baseline is not None:
+                    start = credit_number(bucket.get("start_time", end - 86400))
+                    if start <= anchor < end:
+                        total = max(0, total - costs_day_baseline)
+                amounts.append(total)
             if not body.get("has_more", False):
                 break
             page = body.get("next_page")
@@ -1207,17 +1228,27 @@ def openai_credit_spend(anchor):
     return spent
 
 
-def credit_grants(provider_type, data, anchor_at):
+def credit_grants(provider_type, data, anchor_at, now):
     """Build remaining-at-anchor buckets, preserving original grant amounts."""
     try:
         raw_grants = data["grants"]
         if not isinstance(raw_grants, list):
             raise ValueError()
-        grants = [{"date": grant["expires"], "at": credit_timestamp(grant["expires"]),
-                   "amount": credit_number(grant["amount"]),
-                   "remaining": credit_number(grant.get("remaining", grant["amount"]))}
-                  for grant in raw_grants]
-    except (KeyError, ValueError, TypeError, OverflowError):
+        grants = []
+        for grant in raw_grants:
+            item = {"name": grant.get("name", "Credit grant"),
+                    "date": grant["expires"], "at": credit_timestamp(grant["expires"]),
+                    "amount": credit_number(grant["amount"]),
+                    "remaining": credit_number(grant.get("remaining", grant["amount"]))}
+            if "recurs" in grant:
+                recurs = grant["recurs"]
+                if (not isinstance(recurs, dict) or type(recurs.get("months")) is not int
+                        or not 1 <= recurs["months"] <= 12):
+                    raise ValueError()
+                credit_number(recurs["amount"])
+                item["recurs"] = recurs
+            grants.append(item)
+    except (AttributeError, KeyError, ValueError, TypeError, OverflowError):
         raise CreditConfigError("invalid grant") from None
     if provider_type == "anthropic":
         try:
@@ -1235,6 +1266,29 @@ def credit_grants(provider_type, data, anchor_at):
     for grant in grants:
         if grant["at"] <= anchor_at:
             grant["remaining"] = 0
+        grant["anchor_remaining"] = grant["remaining"]
+    # A console reading already includes renewals at or before its anchor.
+    try:
+        for grant in grants[:]:
+            if "recurs" not in grant or grant["at"] <= anchor_at:
+                continue
+            for _ in range(24):
+                if grant["at"] > now:
+                    break
+                start = credit_datetime(grant["date"])
+                month = start.year * 12 + start.month - 1 + grant["recurs"]["months"]
+                year, month = divmod(month, 12)
+                month += 1
+                expiry = start.replace(year=year, month=month,
+                                       day=min(start.day, calendar.monthrange(year, month)[1]))
+                amount = grant["recurs"]["amount"]
+                grant = {"name": grant["name"], "date": expiry.isoformat(),
+                         "at": expiry.timestamp(), "start": start.isoformat(),
+                         "amount": amount, "remaining": amount, "anchor_remaining": amount,
+                         "synthesized": True, "recurs": grant["recurs"]}
+                grants.append(grant)
+    except (ValueError, OverflowError):
+        raise CreditConfigError("invalid grant") from None
     return sorted(grants, key=lambda grant: grant["at"]), extra
 
 
@@ -1242,7 +1296,7 @@ def credit_provider(provider, provider_type, data, anchor_at, grants, extra, led
     spent, partial, spent_by_tool = ledger
     source = "ledger_partial" if partial else "ledger"
     if provider_type == "openai":
-        exact = openai_credit_spend(anchor_at)
+        exact = openai_credit_spend(anchor_at, data["anchor"].get("costs_day_baseline"))
         if exact is not None:
             spent, partial, source = exact, False, "costs_api"
     unallocated = spent
@@ -1251,6 +1305,8 @@ def credit_provider(provider, provider_type, data, anchor_at, grants, extra, led
         grant["remaining"] -= used
         unallocated -= used
     live = [grant for grant in grants if grant["at"] > now]
+    synthesized = [grant for grant in grants if grant.get("synthesized")]
+    renewal = next((grant for grant in live if "recurs" in grant), None)
     next_grant = next((grant for grant in live if grant["remaining"] > 0), None)
     note = data.get("note") or ""
     if not isinstance(note, str):
@@ -1260,7 +1316,12 @@ def credit_provider(provider, provider_type, data, anchor_at, grants, extra, led
     row = {
         "id": provider, "type": provider_type, "label": data["label"],
         "remaining": math.fsum(grant["remaining"] for grant in live),
-        "granted": math.fsum(grant["amount"] for grant in live),
+        "granted": math.fsum(grant["amount"] for grant in live
+                             if grant.get("synthesized") or grant["anchor_remaining"] > 0),
+        "estimated": any(grant.get("synthesized", False) for grant in live),
+        "estimated_since": (min(synthesized, key=lambda grant: credit_timestamp(grant["start"]))["start"]
+                            if synthesized else None),
+        "renews": {"date": renewal["date"], "amount": renewal["recurs"]["amount"]} if renewal else None,
         "spent_since_anchor": spent, "spend_source": source, "anchor_at": data["anchor"]["at"],
         "next_expiry": ({"date": next_grant["date"], "amount": next_grant["remaining"]} if next_grant else None),
         "console": data["console"], "stale_days": max(0, int((now - anchor_at) // 86400)), "note": note,
@@ -1282,9 +1343,13 @@ def credit_provider(provider, provider_type, data, anchor_at, grants, extra, led
     return row
 
 
-def fetch_credits():
-    path = Path(os.environ.get("CREDITS_CONFIG", str(
+def credits_config_path():
+    return Path(os.environ.get("CREDITS_CONFIG", str(
         Path.home() / "Dropbox/Macbook Pro/Happlen/agents/infra/fleet/api-credits/credits.json"))).expanduser()
+
+
+def fetch_credits():
+    path = credits_config_path()
     try:
         config = json.loads(path.read_text())
         providers = config["providers"]
@@ -1311,7 +1376,7 @@ def fetch_credits():
                 anchor_at = credit_timestamp(data["anchor"]["at"])
             except (KeyError, ValueError, TypeError, OverflowError):
                 raise CreditConfigError("invalid anchor") from None
-            grants, extra = credit_grants(provider_type, data, anchor_at)
+            grants, extra = credit_grants(provider_type, data, anchor_at, now)
             prepared[provider] = {"type": provider_type, "anchor_at": anchor_at,
                                   "ledger_account": ledger_account, "grants": grants, "extra": extra}
         except Exception as error:
@@ -1337,6 +1402,116 @@ def fetch_credits():
                         row[field] = data[field]
         result.append(row)
     return {"providers": result, "updated_at": now}
+
+
+def update_credit_anchor(update):
+    """Record a console reading, preserving unknown config fields and a daily backup."""
+    if not isinstance(update, dict) or not isinstance(update.get("id"), str):
+        raise CreditConfigError("invalid body")
+    try:
+        balance = credit_number(update["balance"])
+        if balance > 100000:
+            raise ValueError()
+    except (KeyError, ValueError, OverflowError):
+        raise CreditConfigError("invalid balance") from None
+    path = credits_config_path()
+    with _credits_config_lock:
+        try:
+            # Dropbox placeholders must be rejected before reading/hydrating.
+            if path.stat().st_size == 0:
+                raise CreditConfigOffline("config offline")
+            config = json.loads(path.read_text(encoding="utf-8"))
+            providers = config["providers"]
+            if not isinstance(providers, dict):
+                raise ValueError()
+        except CreditConfigOffline:
+            raise
+        except FileNotFoundError:
+            raise CreditConfigOffline("config offline") from None
+        except (OSError, UnicodeError, ValueError, TypeError, KeyError, RecursionError):
+            raise CreditConfigError("config unreadable") from None
+        provider = update["id"]
+        if provider not in providers:
+            raise CreditConfigError("unknown provider")
+        data = providers[provider]
+        now = datetime.fromtimestamp(time.time(), CREDITS_TIMEZONE).replace(microsecond=0)
+        today = now.date().isoformat()
+        expiry = None
+        if "expires" in update:
+            try:
+                value = update["expires"]
+                if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+                    raise ValueError()
+                expiry = credit_datetime(value)
+                if expiry.date() <= now.date():
+                    raise ValueError()
+            except (ValueError, OverflowError):
+                raise CreditConfigError("invalid expiry") from None
+        try:
+            provider_type = data.get("type", provider)
+            if (provider_type not in ("openai", "anthropic")
+                    or not isinstance(data.get("label"), str)
+                    or not isinstance(data.get("console"), str)):
+                raise CreditConfigError("invalid provider")
+            anchor = data["anchor"]
+            anchor_at = credit_timestamp(anchor["at"])
+            credit_grants(provider_type, data, anchor_at, now.timestamp())
+        except (AttributeError, KeyError, ValueError, TypeError, OverflowError) as error:
+            if isinstance(error, CreditConfigError):
+                raise
+            raise CreditConfigError("invalid provider") from None
+        grants = data["grants"]
+        latest = max(grants, key=lambda grant: credit_timestamp(grant["expires"]), default=None)
+        if expiry is not None and (latest is None or expiry.timestamp() > credit_timestamp(latest["expires"])):
+            target = {"name": latest.get("name", "Credit grant") if latest else "Credit grant",
+                      "amount": latest["recurs"]["amount"] if latest and "recurs" in latest else balance,
+                      "remaining": balance, "received": today, "expires": expiry.isoformat()}
+            if latest and "recurs" in latest:
+                target["recurs"] = latest.pop("recurs")
+            grants.append(target)
+        else:
+            target = max((grant for grant in grants if credit_timestamp(grant["expires"]) > now.timestamp()),
+                         key=lambda grant: credit_timestamp(grant["expires"]), default=None)
+            if target is None:
+                raise CreditConfigError("no live grant")
+            target["remaining"] = balance
+            if expiry is not None:
+                target["expires"] = expiry.isoformat()
+        if provider_type == "openai":
+            for grant in grants:
+                if grant is not target and credit_timestamp(grant["expires"]) > now.timestamp():
+                    grant["remaining"] = 0
+            anchor["remaining"] = balance
+            anchor.pop("costs_day_baseline", None)
+            utc_day = now.astimezone(timezone.utc).replace(hour=0, minute=0, second=0)
+            baseline = openai_credit_spend(utc_day.timestamp(), force=True)
+            if baseline is not None:
+                anchor["costs_day_baseline"] = baseline
+        else:
+            anchor["promo_remaining"] = balance
+        anchor.update(at=now.isoformat(timespec="seconds"), source="widget update")
+        temp_path = None
+        try:
+            backup = path.with_name(path.name + ".bak-" + today)
+            if not backup.exists():
+                shutil.copy2(path, backup)
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                             prefix=path.name + ".", suffix=".tmp", delete=False) as output:
+                temp_path = Path(output.name)
+                json.dump(config, output, indent=2, ensure_ascii=False)
+                output.write("\n")
+            os.replace(temp_path, path)
+        except (OSError, ValueError, TypeError):
+            raise CreditConfigError("config unwritable") from None
+        finally:
+            if temp_path is not None:
+                try:
+                    temp_path.unlink()
+                except OSError:
+                    pass
+        with _credits_lock:
+            _costs_cache.update(at=0.0, key=None, spent=None, ttl=0.0)
+    return next(row for row in fetch_credits()["providers"] if row["id"] == provider)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1418,7 +1593,25 @@ class Handler(BaseHTTPRequestHandler):
         # open: `?dry=1&dry=1` and `?dry=1&x=y` both parse to something else and
         # would have run the real logout from a URL that visibly says dry=1.
         dry = "dry" in parse_qs(parsed.query, keep_blank_values=True)
-        if parsed.path == "/api/quit":
+        if parsed.path == "/api/credits/anchor":
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 0 < length <= 4096:
+                    raise ValueError()
+                body = self.rfile.read(length)
+                if len(body) != length:
+                    raise ValueError()
+                update = json.loads(body)
+            except (ValueError, UnicodeError, OverflowError, RecursionError):
+                self._json(400, {"ok": False, "error": "invalid body"})
+                return
+            try:
+                self._json(200, {"ok": True, "provider": update_credit_anchor(update)})
+            except CreditConfigOffline as error:
+                self._json(409, {"ok": False, "error": str(error)})
+            except CreditConfigError as error:
+                self._json(400, {"ok": False, "error": str(error)})
+        elif parsed.path == "/api/quit":
             self._json(200, {"ok": True})
             self.wfile.flush()
             threading.Thread(target=self.server.shutdown, daemon=True).start()

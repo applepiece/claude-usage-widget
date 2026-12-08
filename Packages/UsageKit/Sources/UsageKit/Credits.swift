@@ -47,13 +47,17 @@ public struct CreditProvider: Decodable, Sendable, Identifiable {
     public let account: String?
     public let anchorBalance: Double?
     public let spentByTool: [String: Double]?
+    public let estimated: Bool?
+    public let estimatedSince: String?
+    public let renews: CreditExpiry?
 
     public init(id: String, type: String? = nil, label: String, remaining: Double, granted: Double,
                 spentSinceAnchor: Double = 0, spendSource: CreditSpendSource = .ledger,
                 anchorAt: String, nextExpiry: CreditExpiry? = nil, console: String,
                 staleDays: Int = 0, note: String? = nil, extra: Double? = nil, error: String? = nil,
                 org: String? = nil, account: String? = nil, anchorBalance: Double? = nil,
-                spentByTool: [String: Double]? = nil) {
+                spentByTool: [String: Double]? = nil, estimated: Bool? = nil,
+                estimatedSince: String? = nil, renews: CreditExpiry? = nil) {
         self.id = id
         self.type = type
         self.label = label
@@ -72,10 +76,14 @@ public struct CreditProvider: Decodable, Sendable, Identifiable {
         self.account = account
         self.anchorBalance = anchorBalance
         self.spentByTool = spentByTool
+        self.estimated = estimated
+        self.estimatedSince = estimatedSince
+        self.renews = renews
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, type, label, remaining, granted, console, note, extra, error, org, account
+        case id, type, label, remaining, granted, console, note, extra, error, org, account, estimated, renews
+        case estimatedSince = "estimated_since"
         case spentSinceAnchor = "spent_since_anchor"
         case spendSource = "spend_source"
         case anchorAt = "anchor_at"
@@ -109,23 +117,26 @@ public enum CreditSamples {
         let anchor = iso.string(from: now)
         let expiry = iso.string(from: now.addingTimeInterval(18 * 86400))
         return [
-            CreditProvider(id: "anthropic", type: "anthropic", label: "Claude API · kkpk", remaining: 199.52, granted: 200,
+            CreditProvider(id: "anthropic", type: "anthropic", label: "Claude API · sample-a", remaining: 199.52, granted: 200,
                            spentSinceAnchor: 0.48, anchorAt: anchor,
                            nextExpiry: CreditExpiry(date: expiry, amount: 199.52),
                            console: "https://platform.claude.com/settings/billing", extra: 9.07,
-                           org: "user.kkpk · Example Org (a1b2c3d4)", account: "kkpk",
-                           anchorBalance: 200, spentByTool: ["claude_api_agent": 0.40, "claude_api": 0.08]),
-            CreditProvider(id: "anthropic_pho", type: "anthropic", label: "Claude API · pho", remaining: 24, granted: 200,
+                           org: "user.sample-a · Example Org (fixture-org-a)", account: "sample-a",
+                           anchorBalance: 200, spentByTool: ["claude_api_agent": 0.40, "claude_api": 0.08],
+                           estimated: true, estimatedSince: iso.string(from: now.addingTimeInterval(-2 * 86400)),
+                           renews: CreditExpiry(date: iso.string(from: now.addingTimeInterval(30 * 86400)), amount: 200)),
+            CreditProvider(id: "anthropic_sample-b", type: "anthropic", label: "Claude API · sample-b", remaining: 24, granted: 200,
                            spentSinceAnchor: 176, spendSource: .ledgerPartial, anchorAt: anchor,
                            nextExpiry: CreditExpiry(date: expiry, amount: 24),
                            console: "https://platform.claude.com/settings/billing", extra: 0,
-                           org: "heng.pho · Pho Organization", account: "pho",
+                           org: "user.sample-b · Example Organization B", account: "sample-b",
                            anchorBalance: 200, spentByTool: ["claude_api_agent": 170, "claude_api": 6]),
-            CreditProvider(id: "anthropic_mahidol", type: "anthropic", label: "Claude API · mahidol",
-                           remaining: 402.77, granted: 500, spentSinceAnchor: 83.56, anchorAt: anchor,
+            CreditProvider(id: "anthropic_sample-c", type: "anthropic", label: "Claude API · sample-c",
+                           remaining: 402.77, granted: 500, spentSinceAnchor: 83.56,
+                           anchorAt: iso.string(from: now.addingTimeInterval(-16 * 86400)),
                            nextExpiry: CreditExpiry(date: expiry, amount: 402.77),
                            console: "https://platform.claude.com/settings/billing",
-                           org: "heng.mahidol · Mahidol Organization", account: "mahidol",
+                           staleDays: 16, org: "user.sample-c · Example Organization C", account: "sample-c",
                            anchorBalance: 486.33, spentByTool: ["research.mjs": 83.56]),
             CreditProvider(id: "openai", type: "openai", label: "OpenAI API", remaining: 90.08, granted: 111,
                            spentSinceAnchor: 20.92, spendSource: .costsAPI, anchorAt: anchor,
@@ -158,6 +169,7 @@ public struct CreditRowPresentation: Sendable {
     public let shortLabel: String
     public let amount: String
     public let detailItems: [String]
+    public let card: CreditCardPresentation
     public let annotation: String
     public let detail: String
     public let showsMeter: Bool
@@ -170,11 +182,13 @@ public struct CreditRowPresentation: Sendable {
     public init(_ provider: CreditProvider, updatedAt: Date?, now: Date,
                 warnDays: Int = 7, locale: Locale = .current, timeZone: TimeZone = .current) {
         self.provider = provider
+        card = CreditCardPresentation(provider, now: now, locale: locale, timeZone: timeZone)
         shortLabel = Self.shortLabel(provider.label)
         stale = CreditFormatting.isStale(updatedAt: updatedAt, now: now)
         detailItems = CreditFormatting.detailItems(provider, updatedAt: updatedAt, now: now, locale: locale, timeZone: timeZone)
         if provider.hasBalance, let remaining = provider.remaining, let granted = provider.granted {
-            amount = CreditFormatting.amount(remaining, partial: provider.spendSource == .ledgerPartial)
+            amount = CreditFormatting.amount(remaining, partial: provider.spendSource == .ledgerPartial,
+                                             estimated: provider.estimated == true)
             showsMeter = granted > 0
             fraction = CreditFormatting.fraction(remaining: remaining, granted: granted)
             warningReason = CreditFormatting.warningReason(remaining: remaining, granted: granted, expiry: provider.nextExpiry,
@@ -211,6 +225,134 @@ public struct CreditRowPresentation: Sendable {
 public enum CreditWarning: Equatable, Sendable {
     case expiry(days: Int, amount: Double)
     case lowBalance(percent: Int)
+}
+
+/// Card copy is shared by the menu, QA window and accessibility description.
+public struct CreditCardPresentation: Sendable {
+    public enum StatusKind: Equatable, Sendable { case ok, estimated, stale, partial }
+
+    public let amountText: String
+    public let amountLine: String
+    public let fraction: Double
+    public let renewalLine: String
+    public let purchasedLine: String?
+    public let statusKind: StatusKind
+    public let statusText: String
+    public let accessibilityLabel: String
+
+    public init(_ provider: CreditProvider, now: Date, locale: Locale = .current,
+                timeZone: TimeZone = .current) {
+        amountText = provider.hasBalance ? CreditFormatting.amount(provider.remaining ?? 0,
+            partial: provider.spendSource == .ledgerPartial, estimated: provider.estimated == true) : "—"
+        amountLine = String(localized: "\(amountText) left", locale: locale)
+        fraction = provider.hasBalance ? CreditFormatting.fraction(remaining: provider.remaining ?? 0,
+                                                                  granted: provider.granted ?? 0) : 0
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        var renewalParts: [String] = []
+        if let granted = provider.granted, granted.isFinite, granted > 0 {
+            let value = CreditFormatting.dollars(granted, fixedDecimals: false)
+            renewalParts.append(String(localized: "of \(value)", locale: locale))
+        }
+        let renewal = provider.renews.flatMap { CreditFormatting.calendarDate($0.date, timeZone: timeZone) }
+        let expiry = provider.nextExpiry.flatMap { CreditFormatting.calendarDate($0.date, timeZone: timeZone) }
+        if let date = renewal ?? expiry {
+            let day = CreditFormatting.shortDate(date, locale: locale, timeZone: timeZone)
+            let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now),
+                                               to: calendar.startOfDay(for: date)).day ?? 0
+            let relative: String
+            switch days {
+            case 0: relative = String(localized: "today", locale: locale)
+            case 1: relative = String(localized: "in 1 day", locale: locale)
+            case 2...: relative = String(localized: "in \(days) days", locale: locale)
+            case -1: relative = String(localized: "1 day ago", locale: locale)
+            default: relative = String(localized: "\(-days) days ago", locale: locale)
+            }
+            renewalParts.append(renewal != nil
+                ? String(localized: "renews \(day) (\(relative))", locale: locale)
+                : String(localized: "expires \(day) (\(relative))", locale: locale))
+        }
+        renewalLine = renewalParts.joined(separator: " · ")
+        if let extra = provider.extra, extra.isFinite, extra > 0 {
+            let value = CreditFormatting.amount(extra)
+            purchasedLine = String(localized: "+ \(value) purchased balance", locale: locale)
+        } else {
+            purchasedLine = nil
+        }
+
+        if provider.estimated == true {
+            statusKind = .estimated
+            if let since = provider.estimatedSince.flatMap({ CreditFormatting.calendarDate($0, timeZone: timeZone) }) {
+                let day = CreditFormatting.shortDate(since, locale: locale, timeZone: timeZone)
+                statusText = String(localized: "Estimated: renewal on \(day) not confirmed", locale: locale)
+            } else {
+                statusText = String(localized: "Estimated: renewal not confirmed", locale: locale)
+            }
+        } else if (provider.staleDays ?? 0) >= 7 {
+            statusKind = .stale
+            let days = provider.staleDays ?? 0
+            statusText = String(localized: "Checked in console \(days) days ago", locale: locale)
+        } else if provider.spendSource == .ledgerPartial {
+            statusKind = .partial
+            statusText = String(localized: "Upper bound: some usage has unknown cost", locale: locale)
+        } else if !provider.hasBalance {
+            // An unreadable row must never claim that its balance was verified.
+            statusKind = .stale
+            statusText = provider.error ?? String(localized: "Invalid balance", locale: locale)
+        } else {
+            statusKind = .ok
+            if let anchor = provider.anchorAt.flatMap({ CreditFormatting.calendarDate($0, timeZone: timeZone) }) {
+                let day = CreditFormatting.shortDate(anchor, locale: locale, timeZone: timeZone)
+                statusText = String(localized: "Checked \(day) · usage tracked live", locale: locale)
+            } else {
+                statusText = String(localized: "Usage tracked live", locale: locale)
+            }
+        }
+        let summary = [amountLine, renewalLine, purchasedLine, statusText]
+            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
+        accessibilityLabel = String(localized: "\(summary).", locale: locale)
+    }
+}
+
+/// The server only changes expiry when the user selects a different calendar day.
+public struct CreditBalanceUpdate: Encodable, Sendable {
+    public let id: String
+    public let balance: Double
+    public let expires: String?
+
+    public static func balance(from text: String) -> Double? {
+        guard let value = Double(text.trimmingCharacters(in: .whitespacesAndNewlines)),
+              value.isFinite, (0...100_000).contains(value) else { return nil }
+        return value
+    }
+
+    public static func initialExpiry(for provider: CreditProvider, now: Date,
+                                     timeZone: TimeZone = .current) -> Date {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        return provider.nextExpiry.flatMap { CreditFormatting.calendarDate($0.date, timeZone: timeZone) }
+            ?? provider.renews.flatMap { CreditFormatting.calendarDate($0.date, timeZone: timeZone) }
+            ?? calendar.date(byAdding: .day, value: 30, to: now) ?? now
+    }
+
+    public init?(id: String, balanceText: String, expiry: Date, initialExpiry: Date,
+                 timeZone: TimeZone = .current) {
+        guard let balance = Self.balance(from: balanceText) else { return nil }
+        self.id = id
+        self.balance = balance
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        if calendar.isDate(expiry, inSameDayAs: initialExpiry) {
+            expires = nil
+        } else {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.calendar = calendar
+            formatter.timeZone = timeZone
+            formatter.dateFormat = "yyyy-MM-dd"
+            expires = formatter.string(from: expiry)
+        }
+    }
 }
 
 /// Owns section visibility and row placement so all display modes are testable without AppKit.
@@ -276,8 +418,8 @@ public struct CreditsMenuPresentation: Sendable {
 
 /// USD balances and localized expiry dates, independent of AppKit and wall time.
 public enum CreditFormatting {
-    public static func amount(_ remaining: Double, partial: Bool = false) -> String {
-        (partial ? "≤" : "") + dollars(remaining, fixedDecimals: true)
+    public static func amount(_ remaining: Double, partial: Bool = false, estimated: Bool = false) -> String {
+        (estimated ? "≈" : (partial ? "≤" : "")) + dollars(remaining, fixedDecimals: true)
     }
 
     public static func consoleURL(_ value: String?) -> URL? {
@@ -355,10 +497,6 @@ public enum CreditFormatting {
             let value = amount(balance)
             items.append(String(localized: "Console balance \(value) on \(day)", locale: locale))
         }
-        if let granted = provider.granted, granted.isFinite {
-            let value = amount(granted)
-            items.append(String(localized: "Granted \(value)", locale: locale))
-        }
         if let spent = provider.spentSinceAnchor, spent.isFinite,
            let anchor = provider.anchorAt.flatMap(date) {
             let day = shortDate(anchor, locale: locale, timeZone: timeZone)
@@ -373,12 +511,6 @@ public enum CreditFormatting {
         for (tool, spent) in tools {
             let value = amount(spent)
             items.append(String(localized: "  · \(tool)  \(value)", locale: locale))
-        }
-        if let expiry = provider.nextExpiry, expiry.amount.isFinite, let date = date(expiry.date) {
-            let day = shortDate(date, locale: locale, timeZone: timeZone)
-            let value = amount(expiry.amount)
-            items.append(date < now ? String(localized: "Expired \(day)", locale: locale) :
-                         String(localized: "Next expiry \(day)  \(value)", locale: locale))
         }
         if let extra = provider.extra, extra.isFinite, extra > 0 {
             let value = amount(extra)
@@ -398,7 +530,7 @@ public enum CreditFormatting {
         return now.timeIntervalSince(updatedAt) >= 30 * 60
     }
 
-    private static func dollars(_ value: Double, fixedDecimals: Bool) -> String {
+    fileprivate static func dollars(_ value: Double, fixedDecimals: Bool) -> String {
         let formatter = NumberFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.numberStyle = .decimal
@@ -428,5 +560,17 @@ public enum CreditFormatting {
             return formatter.date(from: value)
         }
         return parseISO(value)
+    }
+
+    /// Date-only console values describe the user's calendar day, not a UTC instant.
+    fileprivate static func calendarDate(_ value: String, timeZone: TimeZone) -> Date? {
+        guard value.count == 10 else { return parseISO(value) }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.timeZone = timeZone
+        formatter.dateFormat = "yyyy-MM-dd"
+        formatter.isLenient = false
+        return formatter.date(from: value)
     }
 }

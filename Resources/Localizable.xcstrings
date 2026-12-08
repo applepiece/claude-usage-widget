@@ -34,6 +34,17 @@
         }
       }
     },
+    "%@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@."
+          }
+        }
+      }
+    },
     "%lld days": {
       "extractionState": "manual",
       "localizations": {
@@ -41,6 +52,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "%lld days"
+          }
+        }
+      }
+    },
+    "%lld days ago": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld days ago"
           }
         }
       }
@@ -78,6 +100,17 @@
         }
       }
     },
+    "+ %@ purchased balance": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "+ %@ purchased balance"
+          }
+        }
+      }
+    },
     "1 day": {
       "extractionState": "manual",
       "localizations": {
@@ -85,6 +118,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "1 day"
+          }
+        }
+      }
+    },
+    "1 day ago": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 day ago"
           }
         }
       }
@@ -155,6 +199,17 @@
         }
       }
     },
+    "Available balance (USD)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Available balance (USD)"
+          }
+        }
+      }
+    },
     "Balance update overdue": {
       "extractionState": "manual",
       "localizations": {
@@ -184,6 +239,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Cancel"
+          }
+        }
+      }
+    },
+    "Checked %@ · usage tracked live": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checked %@ · usage tracked live"
+          }
+        }
+      }
+    },
+    "Checked in console %lld days ago": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checked in console %lld days ago"
           }
         }
       }
@@ -232,6 +309,17 @@
         }
       }
     },
+    "Could not reach the local usage server. Please try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not reach the local usage server. Please try again."
+          }
+        }
+      }
+    },
     "Could not sign out of Claude Code.": {
       "extractionState": "manual",
       "localizations": {
@@ -250,6 +338,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Could not start Claude sign in."
+          }
+        }
+      }
+    },
+    "Could not update balance": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not update balance"
+          }
+        }
+      }
+    },
+    "Could not update the balance. Please try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not update the balance. Please try again."
           }
         }
       }
@@ -276,6 +386,17 @@
         }
       }
     },
+    "Current grant expires": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Current grant expires"
+          }
+        }
+      }
+    },
     "Current session": {
       "extractionState": "manual",
       "localizations": {
@@ -298,6 +419,17 @@
         }
       }
     },
+    "Details": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Details"
+          }
+        }
+      }
+    },
     "Edu": {
       "extractionState": "manual",
       "localizations": {
@@ -305,6 +437,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Edu"
+          }
+        }
+      }
+    },
+    "Enter a number from 0 to 100000.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a number from 0 to 100000."
           }
         }
       }
@@ -327,6 +470,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Error"
+          }
+        }
+      }
+    },
+    "Estimated: renewal not confirmed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Estimated: renewal not confirmed"
+          }
+        }
+      }
+    },
+    "Estimated: renewal on %@ not confirmed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Estimated: renewal on %@ not confirmed"
           }
         }
       }
@@ -507,6 +672,17 @@
         }
       }
     },
+    "OK": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OK"
+          }
+        }
+      }
+    },
     "Off shows Claw'd alone.": {
       "extractionState": "manual",
       "localizations": {
@@ -514,6 +690,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Off shows Claw'd alone."
+          }
+        }
+      }
+    },
+    "Open Billing Console": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Billing Console"
           }
         }
       }
@@ -547,6 +734,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Open Login Items Settings…"
+          }
+        }
+      }
+    },
+    "Open the billing console and type the available balance it shows.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open the billing console and type the available balance it shows."
           }
         }
       }
@@ -690,6 +888,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Same as %@"
+          }
+        }
+      }
+    },
+    "Save": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save"
           }
         }
       }
@@ -1046,6 +1255,28 @@
         }
       }
     },
+    "Update %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update %@"
+          }
+        }
+      }
+    },
+    "Update Balance…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update Balance…"
+          }
+        }
+      }
+    },
     "Updated %@ ago": {
       "extractionState": "manual",
       "localizations": {
@@ -1068,6 +1299,17 @@
         }
       }
     },
+    "Upper bound: some usage has unknown cost": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Upper bound: some usage has unknown cost"
+          }
+        }
+      }
+    },
     "Usage limit": {
       "extractionState": "manual",
       "localizations": {
@@ -1075,6 +1317,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Usage limit"
+          }
+        }
+      }
+    },
+    "Usage tracked live": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usage tracked live"
           }
         }
       }
@@ -1200,6 +1453,39 @@
         }
       }
     },
+    "expires %@ (%@)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "expires %@ (%@)"
+          }
+        }
+      }
+    },
+    "in %lld days": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "in %lld days"
+          }
+        }
+      }
+    },
+    "in 1 day": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "in 1 day"
+          }
+        }
+      }
+    },
     "of %@": {
       "extractionState": "manual",
       "localizations": {
@@ -1233,6 +1519,17 @@
         }
       }
     },
+    "renews %@ (%@)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "renews %@ (%@)"
+          }
+        }
+      }
+    },
     "the current account": {
       "extractionState": "manual",
       "localizations": {
@@ -1240,6 +1537,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "the current account"
+          }
+        }
+      }
+    },
+    "today": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "today"
           }
         }
       }

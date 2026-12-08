@@ -15,6 +15,8 @@ enum AppURLs {
 
 struct UsageClient: Sendable {
     struct Ping: Decodable, Sendable { let version: String? }
+    enum CreditAnchorResult: Sendable { case success, failure(String) }
+    private struct CreditAnchorResponse: Decodable { let ok: Bool; let error: String? }
     private static let logger = Logger(subsystem: "com.heng.claude-usage-widget", category: "HTTP")
     let session: URLSession
 
@@ -61,6 +63,26 @@ struct UsageClient: Sendable {
         guard let (_, response) = try? await session.data(for: request),
               let response = response as? HTTPURLResponse else { return false }
         return (200..<300).contains(response.statusCode)
+    }
+
+    func post(_ update: CreditBalanceUpdate) async -> CreditAnchorResult {
+        var request = URLRequest(url: AppURLs.server.appendingPathComponent("api/credits/anchor"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 100
+        request.setValue("1", forHTTPHeaderField: "X-Widget")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        do {
+            request.httpBody = try JSONEncoder().encode(update)
+            let (data, response) = try await session.data(for: request)
+            let result = try? JSONDecoder().decode(CreditAnchorResponse.self, from: data)
+            if (response as? HTTPURLResponse)?.statusCode == 200, result?.ok == true {
+                return .success
+            }
+            return .failure(result?.error ?? String(localized: "Could not update the balance. Please try again."))
+        } catch {
+            Self.logger.error("Credit balance update failed: \(error.localizedDescription, privacy: .public)")
+            return .failure(String(localized: "Could not reach the local usage server. Please try again."))
+        }
     }
 
     func refresh(accounts: [UsageAccount]) async {

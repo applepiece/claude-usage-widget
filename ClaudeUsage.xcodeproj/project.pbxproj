@@ -19,6 +19,7 @@
 		7C4C256A64E072A243C1F898 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 1EB106C9DD27462C43E28F78 /* PrivacyInfo.xcprivacy */; };
 		817344AE0CF85A6CFE5B659F /* Fonts in Resources */ = {isa = PBXBuildFile; fileRef = 733CC73C8A3B244A4883D138 /* Fonts */; };
 		853A3F13B112DCCC254BC4EC /* WidgetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D19E56FE97FBFC1F363FC0F /* WidgetView.swift */; };
+		86B5400186DA6C916825B198 /* qa-credits.sh in Resources */ = {isa = PBXBuildFile; fileRef = EEA22766DEED56FC86B45CD9 /* qa-credits.sh */; };
 		878A653E879377AABF3E8E1C /* MenuBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C0D75EAE6AC5342EA0B330A /* MenuBuilder.swift */; };
 		907BB9DE86F279B163D30847 /* qa-review.sh in Resources */ = {isa = PBXBuildFile; fileRef = FB9B1D160229EEFA046481AD /* qa-review.sh */; };
 		923CA50D8BF7F8B3710B9CC4 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41107AA3F4AFD2FA0CBF8CDB /* AppDelegate.swift */; };
@@ -29,6 +30,7 @@
 		DEAFEE097396EB1A3B3270CD /* PixelFont.swift in Sources */ = {isa = PBXBuildFile; fileRef = 974F60BFEACD20F43A663B08 /* PixelFont.swift */; };
 		E4F9D203D90834B062426536 /* QAOptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A0807688D9DA70E273C5A7D /* QAOptions.swift */; };
 		FEE7BD212B731DE261E837FE /* qa-menu.sh in Resources */ = {isa = PBXBuildFile; fileRef = E04273224BA3FEE9350579C2 /* qa-menu.sh */; };
+		FF8BA5B53F086E21C4E20560 /* CreditBalanceAlert.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99E03C7F389561EBA1D8E271 /* CreditBalanceAlert.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -48,6 +50,7 @@
 		8F7470ECC2AAF79E6A0C5652 /* Claude Usage.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Claude Usage.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		949539042E5F6672BDC73FC7 /* SettingsWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsWindowController.swift; sourceTree = "<group>"; };
 		974F60BFEACD20F43A663B08 /* PixelFont.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PixelFont.swift; sourceTree = "<group>"; };
+		99E03C7F389561EBA1D8E271 /* CreditBalanceAlert.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CreditBalanceAlert.swift; sourceTree = "<group>"; };
 		9A0807688D9DA70E273C5A7D /* QAOptions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QAOptions.swift; sourceTree = "<group>"; };
 		AB58183BCB7DD2BEBC1026D1 /* ServerProcess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerProcess.swift; sourceTree = "<group>"; };
 		C63EB339CA9F5CC55618D025 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
@@ -55,6 +58,7 @@
 		CAB79B95244FFB1313809788 /* Shared.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Shared.xcconfig; sourceTree = "<group>"; };
 		CC9579623E51DF0CCB7BE7AA /* MenuViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuViews.swift; sourceTree = "<group>"; };
 		E04273224BA3FEE9350579C2 /* qa-menu.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = "qa-menu.sh"; sourceTree = "<group>"; };
+		EEA22766DEED56FC86B45CD9 /* qa-credits.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = "qa-credits.sh"; sourceTree = "<group>"; };
 		FB9B1D160229EEFA046481AD /* qa-review.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = "qa-review.sh"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -98,6 +102,7 @@
 			isa = PBXGroup;
 			children = (
 				50CB40203B8291975879162F /* Previews.swift */,
+				EEA22766DEED56FC86B45CD9 /* qa-credits.sh */,
 				E04273224BA3FEE9350579C2 /* qa-menu.sh */,
 				FB9B1D160229EEFA046481AD /* qa-review.sh */,
 				9A0807688D9DA70E273C5A7D /* QAOptions.swift */,
@@ -166,6 +171,7 @@
 		BC1B8C5A128B85DE0B31801D /* Menu */ = {
 			isa = PBXGroup;
 			children = (
+				99E03C7F389561EBA1D8E271 /* CreditBalanceAlert.swift */,
 				2C0D75EAE6AC5342EA0B330A /* MenuBuilder.swift */,
 				CC9579623E51DF0CCB7BE7AA /* MenuViews.swift */,
 			);
@@ -258,6 +264,7 @@
 				817344AE0CF85A6CFE5B659F /* Fonts in Resources */,
 				784B8672CDA0A745EAF52846 /* Localizable.xcstrings in Resources */,
 				7C4C256A64E072A243C1F898 /* PrivacyInfo.xcprivacy in Resources */,
+				86B5400186DA6C916825B198 /* qa-credits.sh in Resources */,
 				FEE7BD212B731DE261E837FE /* qa-menu.sh in Resources */,
 				907BB9DE86F279B163D30847 /* qa-review.sh in Resources */,
 				737613FCC4311B4EF27D455E /* server.py in Resources */,
@@ -274,6 +281,7 @@
 			files = (
 				923CA50D8BF7F8B3710B9CC4 /* AppDelegate.swift in Sources */,
 				B053D0BF31961D178773F48D /* AppModel.swift in Sources */,
+				FF8BA5B53F086E21C4E20560 /* CreditBalanceAlert.swift in Sources */,
 				878A653E879377AABF3E8E1C /* MenuBuilder.swift in Sources */,
 				BBC779A9B3C277DEB976102F /* MenuViews.swift in Sources */,
 				DEAFEE097396EB1A3B3270CD /* PixelFont.swift in Sources */,

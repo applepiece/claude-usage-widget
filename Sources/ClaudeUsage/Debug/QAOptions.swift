@@ -89,6 +89,7 @@ extension AppDelegate {
         guard qa.enabled else { return }
         let stop = Timer(timeInterval: qa.quitAfter, target: self, selector: #selector(finishQA), userInfo: nil, repeats: false)
         RunLoop.main.add(stop, forMode: .common)
+        RunLoop.main.add(stop, forMode: .modalPanel)
         if qa.open != nil {
             let start = Timer(timeInterval: 1.5, target: self, selector: #selector(openQAUI), userInfo: nil, repeats: false)
             RunLoop.main.add(start, forMode: .common)
@@ -100,6 +101,10 @@ extension AppDelegate {
         if kind == "menu" {
             if statusItem == nil { minimizeToMenuBar() }
             openStatusMenu()
+        } else if kind == "credits-card" {
+            showQACreditCards()
+        } else if kind == "credits-update" {
+            if let provider = CreditSamples.providers().first { showCreditBalanceUpdate(provider) }
         } else {
             let tab: SettingsTab
             switch kind {
@@ -118,8 +123,20 @@ extension AppDelegate {
 
     @objc func announceQAReady() {
         guard qa.enabled, !qaReadySent, let kind = qa.open else { return }
-        guard kind == "menu" ? trackingMenu != nil : settingsController?.window?.isVisible == true else { return }
+        let visible: Bool
+        switch kind {
+        case "menu": visible = trackingMenu != nil
+        case "credits-card", "credits-update": visible = qaWindow?.isVisible == true
+        default: visible = settingsController?.window?.isVisible == true
+        }
+        guard visible else { return }
         qaReadySent = true
+        // Screen capture needs a TCC grant; render the QA window offscreen instead.
+        if let path = ProcessInfo.processInfo.environment["CLAUDE_USAGE_QA_SNAPSHOT"],
+           let view = qaWindow?.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+            view.cacheDisplay(in: view.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+        }
         // Write directly to the stdout file descriptor, without a stdio buffer.
         // QA-READY is a machine protocol; operational diagnostics use os.Logger.
         let line = "QA-READY \(ProcessInfo.processInfo.processIdentifier) \(kind)\n"
@@ -127,9 +144,42 @@ extension AppDelegate {
     }
 
     @objc private func finishQA() {
+        if NSApp.modalWindow != nil { NSApp.abortModal() }
         trackingMenu?.cancelTracking()
         statusItem?.menu?.cancelTracking()
         for window in NSApp.windows { window.close() }
         NSApp.terminate(nil)
+    }
+
+    private func showQACreditCards() {
+        let now = Date()
+        let rows = CreditSamples.providers(now: now).map { provider in
+            CreditRowPresentation(provider, updatedAt: now, now: now)
+        }
+        let cards = rows.map { CreditCardView(presentation: $0.card, warning: $0.warning) }
+        let height = cards.reduce(CGFloat(12)) { $0 + $1.frame.height + 30 }
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: 308, height: height))
+        var y = height - 12
+        for (row, card) in zip(rows, cards) {
+            y -= 18
+            let label = NSTextField(labelWithString: row.provider.label)
+            label.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
+            label.frame = NSRect(x: 28, y: y, width: 252, height: 18)
+            content.addSubview(label)
+            y -= card.frame.height
+            card.setFrameOrigin(NSPoint(x: 14, y: y))
+            content.addSubview(card)
+            y -= 12
+        }
+        let window = NSWindow(contentRect: content.bounds, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.title = String(localized: "API credits")
+        window.isReleasedWhenClosed = false
+        window.contentView = content
+        qaWindow = window
+        window.center()
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        let ready = Timer(timeInterval: 0.15, target: self, selector: #selector(announceQAReady), userInfo: nil, repeats: false)
+        RunLoop.main.add(ready, forMode: .common)
     }
 }

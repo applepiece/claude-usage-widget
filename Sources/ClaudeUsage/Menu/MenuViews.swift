@@ -381,6 +381,98 @@ enum AccountMenuTitle {
     }
 }
 
+/// Both credit meters resolve semantic colors at drawing time.
+@MainActor
+enum CreditMeter {
+    static func draw(in track: NSRect, fraction: Double, warning: Bool) {
+        NSColor.labelColor.withAlphaComponent(0.18).setFill()
+        NSBezierPath(roundedRect: track, xRadius: 2, yRadius: 2).fill()
+        guard fraction > 0 else { return }
+        (warning ? NSColor.systemOrange : NSColor.secondaryLabelColor).setFill()
+        let fill = NSRect(x: track.minX, y: track.minY, width: track.width * fraction, height: track.height)
+        NSBezierPath(roundedRect: fill, xRadius: 2, yRadius: 2).fill()
+    }
+}
+
+/// An informational menu card never participates in native item highlighting.
+@MainActor
+final class CreditCardView: NSView {
+    private var presentation: CreditCardPresentation
+    private var warning: Bool
+    private static let padding: CGFloat = 14
+    private static let secondaryFont = NSFont.systemFont(ofSize: 12)
+
+    override var isFlipped: Bool { true }
+
+    init(presentation: CreditCardPresentation, warning: Bool) {
+        self.presentation = presentation
+        self.warning = warning
+        super.init(frame: NSRect(x: 0, y: 0, width: 280, height: 0))
+        autoresizingMask = [.width]
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilityChildren([])
+        update(presentation: presentation, warning: warning)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func update(presentation: CreditCardPresentation, warning: Bool) {
+        self.presentation = presentation
+        self.warning = warning
+        let width = frame.width - Self.padding * 2
+        var height: CGFloat = 10 + 28 + 10 + 4 + 8
+        if !presentation.renewalLine.isEmpty { height += textHeight(presentation.renewalLine, width: width) + 4 }
+        if let purchased = presentation.purchasedLine { height += textHeight(purchased, width: width) + 4 }
+        height += 4 + textHeight(presentation.statusText, width: width - 20) + 10
+        setFrameSize(NSSize(width: frame.width, height: ceil(height)))
+        setAccessibilityLabel(presentation.accessibilityLabel)
+        needsDisplay = true
+    }
+
+    private func textHeight(_ text: String, width: CGFloat) -> CGFloat {
+        ceil((text as NSString).boundingRect(with: NSSize(width: width, height: 1000),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: Self.secondaryFont]).height)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let x = Self.padding
+        let width = bounds.width - x * 2
+        let amount = NSMutableAttributedString(string: presentation.amountLine, attributes: [
+            .font: NSFont.systemFont(ofSize: 14), .foregroundColor: NSColor.secondaryLabelColor,
+        ])
+        let range = (presentation.amountLine as NSString).range(of: presentation.amountText)
+        if range.location != NSNotFound {
+            amount.addAttributes([.font: NSFont.monospacedDigitSystemFont(ofSize: 22, weight: .semibold),
+                                  .foregroundColor: NSColor.labelColor], range: range)
+        }
+        amount.draw(in: NSRect(x: x, y: 10, width: width, height: 28))
+        CreditMeter.draw(in: NSRect(x: x, y: 48, width: width, height: 4),
+                         fraction: presentation.fraction, warning: warning)
+        var y: CGFloat = 60
+        for line in [presentation.renewalLine, presentation.purchasedLine].compactMap({ $0 }).filter({ !$0.isEmpty }) {
+            let height = textHeight(line, width: width)
+            (line as NSString).draw(in: NSRect(x: x, y: y, width: width, height: height),
+                                   withAttributes: [.font: Self.secondaryFont, .foregroundColor: NSColor.secondaryLabelColor])
+            y += height + 4
+        }
+        y += 4
+        let color: NSColor = presentation.statusKind == .ok ? .systemGreen : .systemOrange
+        let symbol = presentation.statusKind == .ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
+        let config = NSImage.SymbolConfiguration(pointSize: 12, weight: .regular)
+            .applying(NSImage.SymbolConfiguration(paletteColors: [color]))
+        NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(config)?
+            .draw(in: NSRect(x: x, y: y + 1, width: 13, height: 13), from: .zero,
+                  operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        (presentation.statusText as NSString).draw(
+            in: NSRect(x: x + 20, y: y, width: width - 20, height: textHeight(presentation.statusText, width: width - 20)),
+            withAttributes: [.font: Self.secondaryFont, .foregroundColor: color])
+    }
+}
+
 /// Native items preserve AppKit's highlight, keyboard and click behavior.
 @MainActor
 enum CreditMenuTitle {
@@ -418,13 +510,7 @@ enum CreditMenuTitle {
         // Resolve dynamic colors when AppKit draws the menu.
         let meter = NSImage(size: NSSize(width: 56, height: 4), flipped: false) { _ in
             guard row.showsMeter else { return true }
-            NSColor.labelColor.withAlphaComponent(0.18).setFill()
-            NSBezierPath(roundedRect: NSRect(x: 0, y: 0, width: 56, height: 4), xRadius: 2, yRadius: 2).fill()
-            if row.fraction > 0 {
-                (row.warning ? NSColor.systemOrange : NSColor.secondaryLabelColor).setFill()
-                NSBezierPath(roundedRect: NSRect(x: 0, y: 0, width: 56 * row.fraction, height: 4),
-                             xRadius: 2, yRadius: 2).fill()
-            }
+            CreditMeter.draw(in: NSRect(x: 0, y: 0, width: 56, height: 4), fraction: row.fraction, warning: row.warning)
             return true
         }
         text.append(AccountMenuTitle.attachment(meter, y: 3))

@@ -98,7 +98,7 @@ class ServerTests(unittest.TestCase):
         self.urlopen.return_value = Response({"account": {"email": "live@example.com", "full_name": "Live"},
                                                "organization": {"uuid": org, "name": "Remote"}})
 
-    def request(self, method, path, headers=None):
+    def request(self, method, path, headers=None, body=b""):
         handler = object.__new__(server.Handler)
         handler.request_version = "HTTP/1.1"
         handler.command = method
@@ -108,6 +108,7 @@ class ServerTests(unittest.TestCase):
         for key, value in (headers or {"Host": "127.0.0.1:8737"}).items():
             handler.headers[key] = value
         handler.wfile = io.BytesIO()
+        handler.rfile = io.BytesIO(body)
         getattr(handler, "do_" + method)()
         head, body = handler.wfile.getvalue().split(b"\r\n\r\n", 1)
         return int(head.split()[1]), body
@@ -1050,7 +1051,7 @@ def send(value):
     print(json.dumps(value), flush=True)
 initialize = receive()
 assert initialize == {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
-    "clientInfo": {"name": "claude-usage-widget", "version": "3.3.1"}}}
+    "clientInfo": {"name": "claude-usage-widget", "version": "3.4.0"}}}
 send({"method": "configWarning", "params": {}})
 send({"id": 1, "result": {}})
 assert receive() == {"jsonrpc": "2.0", "method": "initialized"}
@@ -1142,7 +1143,7 @@ sys.stdin.read()
         with patch.object(server, "fetch_usage", return_value=usage), patch.object(server, "fetch_account", return_value={"logged_in": False}):
             self.assertEqual(json.loads(self.request("GET", "/api/usage")[1]), usage)
             self.assertEqual(json.loads(self.request("GET", "/api/account")[1]), {"logged_in": False})
-        self.assertEqual(self.request("GET", "/api/ping"), (200, b'{"ok":true,"version":"3.3.1"}'))
+        self.assertEqual(self.request("GET", "/api/ping"), (200, b'{"ok":true,"version":"3.4.0"}'))
         for path in ("/", "/index.html"):
             code, body = self.request("GET", path)
             self.assertEqual(code, 200)
@@ -1270,6 +1271,388 @@ class CreditsTests(unittest.TestCase):
 
     def write_ledger(self, entries):
         (self.dirs[0] / "fixture.jsonl").write_text("\n".join(entries) + "\n")
+
+    def post_anchor(self, update, headers=None):
+        body = json.dumps(update).encode()
+        if headers is None:
+            headers = {"Host": "127.0.0.1:8737", "X-Widget": "1"}
+        headers = {"Content-Length": str(len(body)), **headers}
+        code, body = self.request("POST", "/api/credits/anchor", headers, body)
+        return code, json.loads(body)
+
+    def recurring_grant(self, provider="openai", expires="2026-12-06T00:00:00+07:00"):
+        self.clean_ledgers()
+        grant = {"name": "Fixture monthly credit", "amount": 51, "remaining": 2.18,
+                 "expires": expires, "recurs": {"months": 1, "amount": 100}}
+        data = self.data["providers"][provider]
+        data["grants"] = [grant]
+        if provider == "anthropic":
+            data["anchor"]["promo_remaining"] = 2.18
+        self.save_config()
+        return grant
+
+    def test_recurring_grant_rolls_over_once_for_both_provider_types(self):
+        for provider in ("openai", "anthropic"):
+            with self.subTest(provider=provider):
+                self.recurring_grant(provider)
+                before = self.config.read_bytes()
+                self.clock.return_value = server.credit_timestamp("2026-12-07")
+                row = self.providers()[provider]
+                self.assertEqual((row["remaining"], row["granted"]), (100, 100))
+                self.assertTrue(row["estimated"])
+                self.assertEqual(row["estimated_since"], "2026-12-06T00:00:00+07:00")
+                self.assertEqual(row["renews"], {"date": "2027-01-06T00:00:00+07:00", "amount": 100})
+                self.assertEqual(row["next_expiry"], {"date": "2027-01-06T00:00:00+07:00", "amount": 100})
+                self.assertEqual(self.config.read_bytes(), before)
+
+    def test_recurring_grant_rolls_over_twice_and_tracks_first_estimate(self):
+        self.recurring_grant()
+        self.clock.return_value = server.credit_timestamp("2027-01-07")
+        row = self.providers()["openai"]
+        self.assertEqual((row["remaining"], row["granted"]), (100, 100))
+        self.assertTrue(row["estimated"])
+        self.assertEqual(row["estimated_since"], "2026-12-06T00:00:00+07:00")
+        self.assertEqual(row["renews"], {"date": "2027-02-06T00:00:00+07:00", "amount": 100})
+        grants, extra = server.credit_grants("openai", self.data["providers"]["openai"],
+                                            server.credit_timestamp(self.anchor), self.clock.return_value)
+        self.assertIsNone(extra)
+        self.assertEqual(len(grants), 3)
+        self.assertEqual([grant["synthesized"] for grant in grants[1:]], [True, True])
+        self.assertEqual([grant["name"] for grant in grants], ["Fixture monthly credit"] * 3)
+
+    def test_recurring_expiry_at_or_before_anchor_never_rolls_over(self):
+        self.clock.return_value = server.credit_timestamp("2026-12-07")
+        for expires in (self.anchor, "2026-11-19T00:00:00Z"):
+            with self.subTest(expires=expires):
+                self.recurring_grant(expires=expires)
+                row = self.providers()["openai"]
+                self.assertEqual((row["remaining"], row["granted"]), (0, 0))
+                self.assertFalse(row["estimated"])
+                self.assertIsNone(row["estimated_since"])
+                self.assertIsNone(row["renews"])
+
+    def test_recurring_calendar_months_clamp_day_keep_time_and_offset(self):
+        for expires, now, expected in (
+                ("2026-01-31T13:14:15+05:30", "2026-02-01", "2026-02-28T13:14:15+05:30"),
+                ("2028-01-31T13:14:15-04:00", "2028-02-01", "2028-02-29T13:14:15-04:00"),
+                ("2026-12-31T13:14:15+07:00", "2027-01-01", "2027-01-31T13:14:15+07:00")):
+            with self.subTest(expires=expires):
+                self.recurring_grant(expires=expires)
+                self.data["providers"]["openai"]["anchor"]["at"] = "2025-12-01"
+                self.save_config()
+                self.clock.return_value = server.credit_timestamp(now + "T12:00:00Z")
+                row = self.providers()["openai"]
+                self.assertEqual(row["renews"]["date"], expected)
+                self.assertEqual(row["estimated_since"], expires)
+
+    def test_recurring_expiry_equal_to_now_rolls_over_with_twenty_four_cap(self):
+        grant = self.recurring_grant()
+        self.clock.return_value = server.credit_timestamp(grant["expires"])
+        self.assertEqual(self.providers()["openai"]["remaining"], 100)
+        self.clock.return_value = server.credit_timestamp("2035-01-01")
+        grants, _ = server.credit_grants("openai", self.data["providers"]["openai"],
+                                        server.credit_timestamp(self.anchor), self.clock.return_value)
+        self.assertEqual(len(grants), 25)
+        self.assertEqual(sum(grant.get("synthesized", False) for grant in grants), 24)
+
+    def test_twelve_month_recurrence_clamps_leap_day(self):
+        grant = self.recurring_grant(expires="2028-02-29T09:10:11+07:00")
+        grant["recurs"]["months"] = 12
+        self.save_config()
+        self.clock.return_value = server.credit_timestamp("2028-03-01")
+        self.assertEqual(self.providers()["openai"]["renews"],
+                         {"date": "2029-02-28T09:10:11+07:00", "amount": 100})
+
+    def test_invalid_recurrence_is_an_isolated_invalid_grant(self):
+        grant = self.recurring_grant()
+        invalid = [None, [], "monthly", {}, {"months": 1}, {"amount": 100},
+                   *({"months": months, "amount": 100} for months in (0, 13, True, 1.5, "1")),
+                   *({"months": 1, "amount": amount} for amount in (-1, True, None, "100", float("nan"), float("inf")))]
+        for recurs in invalid:
+            with self.subTest(recurs=recurs):
+                grant["recurs"] = recurs
+                self.save_config()
+                rows = self.providers()
+                self.assertEqual(rows["openai"]["error"], "invalid grant")
+                self.assertNotIn("error", rows["anthropic"])
+
+    def test_nonestimated_rows_and_upcoming_renewal_metadata(self):
+        grant = self.recurring_grant()
+        row = self.providers()["openai"]
+        self.assertFalse(row["estimated"])
+        self.assertIsNone(row["estimated_since"])
+        self.assertEqual(row["renews"], {"date": grant["expires"], "amount": 100})
+        grant.pop("recurs")
+        self.save_config()
+        self.assertIsNone(self.providers()["openai"]["renews"])
+
+    def test_granted_excludes_exhausted_anchor_grants_but_not_newly_spent_grants(self):
+        self.clean_ledgers()
+        data = self.data["providers"]["openai"]
+        data["grants"] = [{"amount": 100, "remaining": 99.92, "expires": "2027-01-06"},
+                          {"amount": 10, "remaining": 0, "expires": "2027-06-01"},
+                          {"amount": 10, "remaining": 0, "expires": "2027-06-01"}]
+        self.save_config()
+        self.assertEqual(self.providers()["openai"]["granted"], 100)
+        self.write_ledger([self.entry("openai", 99.92)])
+        row = self.providers()["openai"]
+        self.assertEqual((row["remaining"], row["granted"]), (0, 100))
+
+    def test_post_openai_appends_grant_moves_recurrence_preserves_fields_and_backup(self):
+        self.clean_ledgers()
+        data = self.data["providers"]["openai"]
+        data["grants"][0].update(name="Fixture monthly credit", recurs={"months": 1, "amount": 100})
+        data["grants"] = [data["grants"][0], data["grants"][1]]
+        self.data["unknown"] = {"text": "ทดสอบ", "nested": [1, 2]}
+        data["unknown"] = "keep provider field"
+        data["anchor"]["unknown"] = "keep anchor field"
+        data["grants"][0]["unknown"] = "keep grant field"
+        self.save_config()
+        before = self.config.read_bytes()
+        self.key.write_text("fixture-admin-key")
+        day_start = server.credit_timestamp("2026-11-24T00:00:00Z")
+        day_end = day_start + 86400
+        self.urlopen.side_effect = lambda *args, **kwargs: Response(self.cost_page(7.25, end_time=day_end))
+        code, body = self.post_anchor({"id": "openai", "balance": 99.92, "expires": "2027-01-06"})
+        self.assertEqual(code, 200)
+        self.assertTrue(body["ok"])
+        saved = json.loads(self.config.read_text())
+        updated = saved["providers"]["openai"]
+        self.assertEqual(saved["providers"]["anthropic"], self.data["providers"]["anthropic"])
+        self.assertEqual(saved["unknown"], self.data["unknown"])
+        self.assertEqual(list(saved), list(self.data))
+        self.assertEqual(updated["unknown"], data["unknown"])
+        self.assertEqual(updated["anchor"], {"at": "2026-11-24T19:00:00+07:00", "remaining": 99.92,
+                                            "unknown": "keep anchor field", "costs_day_baseline": 7.25,
+                                            "source": "widget update"})
+        self.assertNotIn("recurs", updated["grants"][0])
+        self.assertEqual(updated["grants"][0]["unknown"], "keep grant field")
+        self.assertEqual([grant["remaining"] for grant in updated["grants"]], [0, 0, 99.92])
+        self.assertEqual(updated["grants"][-1], {
+            "name": "Fixture monthly credit", "amount": 100, "remaining": 99.92,
+            "received": "2026-11-24", "expires": "2027-01-06T00:00:00+07:00",
+            "recurs": {"months": 1, "amount": 100}})
+        backup = self.config.with_name("credits.json.bak-2026-11-24")
+        self.assertEqual(backup.read_bytes(), before)
+        self.assertTrue(self.config.read_bytes().endswith(b"\n"))
+        self.assertIn("ทดสอบ", self.config.read_text())
+        self.assertEqual(list(self.home.glob("credits.json.*.tmp")), [])
+        row = body["provider"]
+        self.assertEqual(row, self.providers()["openai"])
+        self.assertEqual((row["remaining"], row["granted"], row["spent_since_anchor"]), (99.92, 100, 0))
+        self.assertFalse(row["estimated"])
+        self.assertIsNone(row["estimated_since"])
+        self.assertEqual(row["renews"], {"date": "2027-01-06T00:00:00+07:00", "amount": 100})
+        calls = self.urlopen.call_args_list
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(parse_qs(urlparse(calls[0].args[0].full_url).query)["start_time"], [str(int(day_start))])
+        self.assertEqual(parse_qs(urlparse(calls[1].args[0].full_url).query)["start_time"], [str(int(self.now))])
+        code, _ = self.post_anchor({"id": "openai", "balance": 80})
+        self.assertEqual(code, 200)
+        self.assertEqual(backup.read_bytes(), before)
+        self.assertEqual(json.loads(self.config.read_text())["providers"]["openai"]["grants"][-1]["remaining"], 80)
+
+    def test_post_anthropic_updates_promo_keeps_purchased_and_other_grants(self):
+        data = self.data["providers"]["anthropic"]
+        data["anchor"]["source"] = "fixture console"
+        data["grants"].insert(0, {"amount": 20, "remaining": 12, "expires": "2026-12-01"})
+        self.save_config()
+        code, body = self.post_anchor({"id": "anthropic", "balance": 123.45, "expires": "2026-12-08"})
+        self.assertEqual(code, 200)
+        saved = json.loads(self.config.read_text())
+        updated = saved["providers"]["anthropic"]
+        self.assertEqual(saved["providers"]["openai"], self.data["providers"]["openai"])
+        self.assertEqual(updated["anchor"], {"at": "2026-11-24T19:00:00+07:00", "promo_remaining": 123.45,
+                                            "purchased_remaining": 9.07, "source": "widget update"})
+        self.assertEqual(updated["grants"][0], data["grants"][0])
+        self.assertEqual(updated["grants"][-1]["remaining"], 123.45)
+        self.assertEqual(updated["grants"][-1]["expires"], "2026-12-08T00:00:00+07:00")
+        self.assertEqual(body["provider"]["remaining"], 123.45)
+        self.assertEqual(body["provider"]["extra"], 9.07)
+        self.urlopen.assert_not_called()
+
+    def test_post_expiry_appends_fallback_name_when_grants_empty(self):
+        self.data["providers"]["openai"]["grants"] = []
+        self.save_config()
+        code, body = self.post_anchor({"id": "openai", "balance": 50, "expires": "2026-12-01"})
+        self.assertEqual(code, 200)
+        self.assertEqual(body["provider"]["remaining"], 50)
+        self.assertEqual(json.loads(self.config.read_text())["providers"]["openai"]["grants"], [
+            {"name": "Credit grant", "amount": 50, "remaining": 50, "received": "2026-11-24",
+             "expires": "2026-12-01T00:00:00+07:00"}])
+
+    def test_post_openai_existing_latest_live_grant_receives_reading_and_zeroes_others(self):
+        before = self.data["providers"]["openai"]["grants"]
+        code, body = self.post_anchor({"id": "openai", "balance": 8.5, "expires": "2027-05-01"})
+        self.assertEqual(code, 200)
+        grants = json.loads(self.config.read_text())["providers"]["openai"]["grants"]
+        self.assertEqual(len(grants), len(before))
+        self.assertEqual([grant["remaining"] for grant in grants], [0, 0, 8.5, 0])
+        self.assertEqual(grants[2]["expires"], "2027-05-01T00:00:00+07:00")
+        self.assertEqual(body["provider"]["remaining"], 8.5)
+
+    def test_post_baseline_bypasses_cached_day_costs_and_clears_spend_cache(self):
+        self.key.write_text("fixture-admin-key")
+        utc_day = server.credit_timestamp("2026-11-24T00:00:00Z")
+        self.urlopen.side_effect = lambda *args, **kwargs: Response(self.cost_page(2, end_time=utc_day + 86400))
+        self.assertEqual(server.openai_credit_spend(utc_day), 2)
+        self.urlopen.side_effect = lambda *args, **kwargs: Response(self.cost_page(7, end_time=utc_day + 86400))
+        code, body = self.post_anchor({"id": "openai", "balance": 20})
+        self.assertEqual(code, 200)
+        self.assertEqual(self.urlopen.call_count, 3)
+        anchor = json.loads(self.config.read_text())["providers"]["openai"]["anchor"]
+        self.assertEqual(anchor["costs_day_baseline"], 7)
+        self.assertEqual(body["provider"]["spent_since_anchor"], 0)
+
+    def test_post_failed_atomic_replace_preserves_original_and_cleans_temp_file(self):
+        before = self.config.read_bytes()
+        with patch.object(server.os, "replace", side_effect=OSError("private failure")):
+            self.assertEqual(self.post_anchor({"id": "anthropic", "balance": 50}),
+                             (400, {"ok": False, "error": "config unwritable"}))
+        self.assertEqual(self.config.read_bytes(), before)
+        self.assertEqual(self.config.with_name("credits.json.bak-2026-11-24").read_bytes(), before)
+        self.assertEqual(list(self.home.glob("credits.json.*.tmp")), [])
+
+    def test_post_serializes_concurrent_provider_updates(self):
+        original = self.config.read_bytes()
+        start = threading.Event()
+        results = []
+        def update(provider, balance):
+            start.wait(timeout=2)
+            results.append(self.post_anchor({"id": provider, "balance": balance}))
+        threads = [threading.Thread(target=update, args=(provider, balance), daemon=True)
+                   for provider, balance in (("anthropic", 55), ("openai", 44))]
+        for thread in threads:
+            thread.start()
+        start.set()
+        for thread in threads:
+            thread.join(timeout=5)
+            self.assertFalse(thread.is_alive())
+        self.assertEqual([code for code, _ in results], [200, 200])
+        saved = json.loads(self.config.read_text())
+        self.assertEqual(saved["providers"]["anthropic"]["anchor"]["promo_remaining"], 55)
+        self.assertEqual(saved["providers"]["openai"]["anchor"]["remaining"], 44)
+        self.assertEqual(self.config.with_name("credits.json.bak-2026-11-24").read_bytes(), original)
+
+    def test_post_omits_stale_baseline_on_costs_failure_without_exposing_error(self):
+        self.key.write_text("fixture-admin-key")
+        self.data["providers"]["openai"]["anchor"]["costs_day_baseline"] = 2
+        self.save_config()
+        self.urlopen.side_effect = HTTPError("https://example.com", 401, "fixture-admin-key", {},
+                                             io.BytesIO(b"private upstream error"))
+        code, body = self.post_anchor({"id": "openai", "balance": 42})
+        self.assertEqual(code, 200)
+        self.assertNotIn("fixture-admin-key", json.dumps(body))
+        self.assertNotIn("private upstream error", json.dumps(body))
+        self.assertNotIn("costs_day_baseline", json.loads(self.config.read_text())["providers"]["openai"]["anchor"])
+        self.assertEqual(body["provider"]["remaining"], 42)
+        self.assertEqual(body["provider"]["spend_source"], "ledger_partial")
+
+    def test_post_empty_or_missing_config_is_offline_without_reading_or_writing(self):
+        self.config.write_bytes(b"")
+        with patch.object(Path, "read_text", side_effect=AssertionError("placeholder must not be read")):
+            self.assertEqual(self.post_anchor({"id": "openai", "balance": 50}),
+                             (409, {"ok": False, "error": "config offline"}))
+        self.assertEqual(self.config.read_bytes(), b"")
+        self.assertEqual(list(self.home.glob("credits.json.bak-*")), [])
+        self.config.unlink()
+        self.assertEqual(self.post_anchor({"id": "openai", "balance": 50}),
+                         (409, {"ok": False, "error": "config offline"}))
+        self.assertFalse(self.config.exists())
+
+    def test_post_unparseable_config_is_never_backed_up_or_overwritten(self):
+        for content in ("broken JSON", "[]", "null", '{}', '{"providers": []}'):
+            with self.subTest(content=content):
+                self.config.write_text(content)
+                self.assertEqual(self.post_anchor({"id": "openai", "balance": 50}),
+                                 (400, {"ok": False, "error": "config unreadable"}))
+                self.assertEqual(self.config.read_text(), content)
+                self.assertEqual(list(self.home.glob("credits.json.bak-*")), [])
+
+    def test_post_bad_body_values_and_expiry_are_rejected_without_writes(self):
+        before = self.config.read_bytes()
+        invalid = [None, [], {}, {"id": 1, "balance": 1}, {"id": "missing", "balance": 1},
+                   {"id": "openai"},
+                   *({"id": "openai", "balance": balance} for balance in
+                     (-1, 100000.01, True, None, "10", [], float("nan"), float("inf"))),
+                   *({"id": "openai", "balance": 10, "expires": expires} for expires in
+                     (None, 17, "2026-11-24", "2026-11-23", "2026-02-30", "2026-12-1", "2026-12-01T00:00:00Z"))]
+        for update in invalid:
+            with self.subTest(update=update):
+                code, body = self.post_anchor(update)
+                self.assertEqual(code, 400)
+                self.assertFalse(body["ok"])
+                self.assertLess(len(body["error"]), 40)
+                self.assertEqual(self.config.read_bytes(), before)
+        self.assertEqual(list(self.home.glob("credits.json.bak-*")), [])
+        self.urlopen.assert_not_called()
+
+    def test_post_accepts_balance_bounds_and_requires_expiry_without_live_grant(self):
+        for balance in (0, 100000):
+            with self.subTest(balance=balance):
+                self.assertEqual(self.post_anchor({"id": "openai", "balance": balance})[0], 200)
+                self.assertEqual(json.loads(self.config.read_text())["providers"]["openai"]["anchor"]["remaining"], balance)
+        self.data["providers"]["openai"]["grants"] = []
+        self.save_config()
+        before = self.config.read_bytes()
+        self.assertEqual(self.post_anchor({"id": "openai", "balance": 50}),
+                         (400, {"ok": False, "error": "no live grant"}))
+        self.assertEqual(self.config.read_bytes(), before)
+
+    def test_post_invalid_or_oversize_json_and_content_length_are_rejected(self):
+        headers = {"Host": "localhost:8737", "X-Widget": "1"}
+        for body, length in ((b"not json", "8"), (b"\xff", "1"), (b"{}", "4097"),
+                             (b"{}", "-1"), (b"{}", "invalid"), (b"{}", "0"), (b"{}", "3")):
+            with self.subTest(body=body, length=length):
+                self.assertEqual(self.request("POST", "/api/credits/anchor", {**headers, "Content-Length": length}, body),
+                                 (400, b'{"ok":false,"error":"invalid body"}'))
+        self.assertEqual(self.request("POST", "/api/credits/anchor", headers)[0], 400)
+
+    def test_post_anchor_requires_widget_header_local_host_and_no_origin(self):
+        before = self.config.read_bytes()
+        for headers in ({"Host": "localhost:8737"},
+                        {"Host": "attacker.example", "X-Widget": "1"},
+                        {"Host": "localhost:8737", "X-Widget": "1", "Origin": "http://localhost"}):
+            with self.subTest(headers=headers):
+                self.assertEqual(self.post_anchor({"id": "openai", "balance": 50}, headers),
+                                 (403, {"ok": False, "error": "forbidden"}))
+        self.assertEqual(self.config.read_bytes(), before)
+
+    def test_post_today_and_anchor_seconds_use_bangkok_date(self):
+        self.clock.return_value = server.credit_timestamp("2026-11-24T18:00:00.987654Z")
+        self.assertEqual(self.post_anchor({"id": "anthropic", "balance": 10, "expires": "2026-11-25"})[0], 400)
+        code, _ = self.post_anchor({"id": "anthropic", "balance": 10, "expires": "2026-11-26"})
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(self.config.read_text())["providers"]["anthropic"]["anchor"]["at"],
+                         "2026-11-25T01:00:00+07:00")
+        self.assertTrue(self.config.with_name("credits.json.bak-2026-11-25").exists())
+
+    def test_openai_baseline_subtracts_only_anchor_bucket_and_floors_that_bucket(self):
+        self.key.write_text("fixture-admin-key")
+        data = self.data["providers"]["openai"]
+        data["anchor"]["at"] = "2026-11-20T12:00:00Z"
+        anchor = server.credit_timestamp(data["anchor"]["at"])
+        midnight = server.credit_timestamp("2026-11-20T00:00:00Z")
+        body = self.cost_page(500, end_time=midnight)
+        current = self.cost_page(3, 4, 99, end_time=midnight + 86400)["data"][0]
+        current["start_time"] = midnight
+        current["results"][-1]["amount"]["currency"] = "eur"
+        body["data"] += [current, *self.cost_page(5, end_time=midnight + 2 * 86400)["data"]]
+        body["data"][-1]["start_time"] = midnight + 86400
+        self.urlopen.side_effect = lambda *args, **kwargs: Response(body)
+        for baseline, expected in ((None, 12), (2, 10), (10, 5), (0, 12)):
+            with self.subTest(baseline=baseline):
+                if baseline is None:
+                    data["anchor"].pop("costs_day_baseline", None)
+                else:
+                    data["anchor"]["costs_day_baseline"] = baseline
+                self.save_config()
+                row = self.providers()["openai"]
+                self.assertEqual(row["spent_since_anchor"], expected)
+                self.assertEqual(row["spend_source"], "costs_api")
+        self.assertEqual(self.urlopen.call_count, 4)
+        self.assertEqual(server.openai_credit_spend(anchor, 0), 12)
+        self.assertEqual(self.urlopen.call_count, 4)
 
     def test_credits_route_ledgers_deduplicate_skip_bad_and_pre_anchor(self):
         code, body = self.request("GET", "/api/credits")
@@ -1432,7 +1815,7 @@ class CreditsTests(unittest.TestCase):
         self.assertEqual(row["spend_source"], "ledger")
         self.assertAlmostEqual(row["remaining"], 198.95)
         self.assertEqual(row["next_expiry"], {"date": "2026-12-09T00:00:00Z", "amount": 198.95})
-        self.assertEqual(row["granted"], 250)
+        self.assertEqual(row["granted"], 200)
         self.clock.return_value = server.credit_timestamp("2026-11-29")
         self.assertEqual(self.providers()["anthropic"]["granted"], 200)
         self.clock.return_value = server.credit_timestamp("2026-12-10")

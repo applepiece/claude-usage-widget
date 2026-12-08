@@ -198,13 +198,50 @@ extension AppDelegate: NSMenuDelegate {
         item.toolTip = row.detail
         item.setAccessibilityLabel(row.detail)
         item.setAccessibilityHelp(provider.note)
-        let details = item.submenu ?? NSMenu(title: row.shortLabel)
-        if item.submenu == nil { item.submenu = details }
-        details.title = row.shortLabel
+        let submenu = item.submenu ?? NSMenu(title: row.shortLabel)
+        if item.submenu == nil { item.submenu = submenu }
+        submenu.title = row.shortLabel
+        submenu.autoenablesItems = false
+        func stableItem(_ id: String, title: String = "", selector: Selector? = nil) -> NSMenuItem {
+            let identifier = NSUserInterfaceItemIdentifier(id)
+            let child: NSMenuItem
+            if let existing = submenu.items.first(where: { $0.identifier == identifier }) {
+                child = existing
+            } else {
+                child = NSMenuItem(title: title, action: selector, keyEquivalent: "")
+                child.identifier = identifier
+                child.target = self
+                submenu.addItem(child)
+            }
+            child.title = title
+            return child
+        }
+        let card = stableItem("credits.card")
+        card.isEnabled = false
+        if let view = card.view as? CreditCardView {
+            view.update(presentation: row.card, warning: row.warning)
+        } else {
+            card.view = CreditCardView(presentation: row.card, warning: row.warning)
+        }
+        if !submenu.items.contains(where: \.isSeparatorItem) {
+            submenu.addItem(.separator())
+        }
+        let update = stableItem("credits.update", title: String(localized: "Update Balance…"),
+                                selector: #selector(updateCreditsBalance(_:)))
+        update.representedObject = provider
+        update.isEnabled = true
+        let console = stableItem("credits.console", title: String(localized: "Open Billing Console"),
+                                 selector: #selector(openCreditsConsole(_:)))
+        console.representedObject = provider.console
+        console.isEnabled = provider.consoleURL != nil
+        let disclosure = stableItem("credits.details", title: String(localized: "Details"))
+        disclosure.isEnabled = true
+        let details = disclosure.submenu ?? NSMenu(title: disclosure.title)
+        if disclosure.submenu == nil { disclosure.submenu = details }
         details.autoenablesItems = false
         let detailIDs = Set(row.detailItems.indices.map { "credits.detail." + String($0) })
         for detail in details.items {
-            if let id = detail.identifier?.rawValue, id.hasPrefix("credits.detail."), !detailIDs.contains(id) {
+            if let id = detail.identifier?.rawValue, !detailIDs.contains(id) {
                 details.removeItem(detail)
             }
         }
@@ -219,17 +256,6 @@ extension AppDelegate: NSMenuDelegate {
                 details.insertItem(detail, at: index)
             }
         }
-        if !details.items.contains(where: \.isSeparatorItem) { details.addItem(.separator()) }
-        let console: NSMenuItem
-        if let existing = details.items.first(where: { $0.identifier?.rawValue == "credits.console" }) {
-            console = existing
-        } else {
-            console = action(String(localized: "Open Billing Console…"), #selector(openCreditsConsole(_:)))
-            console.identifier = NSUserInterfaceItemIdentifier("credits.console")
-            details.addItem(console)
-        }
-        console.representedObject = provider.console
-        console.isEnabled = provider.consoleURL != nil
     }
 
     @objc func openCreditsConsole(_ sender: NSMenuItem) {
