@@ -195,7 +195,8 @@ extension AppDelegate: NSMenuDelegate {
         let provider = row.provider
         item.title = row.shortLabel
         item.attributedTitle = CreditMenuTitle.make(provider, row: row, amountColumnWidth: amountColumnWidth)
-        item.toolTip = row.detail
+        // No tooltip: this row opens a submenu card on hover, and a tooltip would cover it.
+        item.toolTip = nil
         item.setAccessibilityLabel(row.detail)
         item.setAccessibilityHelp(provider.note)
         let submenu = item.submenu ?? NSMenu(title: row.shortLabel)
