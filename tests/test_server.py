@@ -32,6 +32,7 @@ HEADERS = {
 PUBLIC_KEYS = {"id", "label", "email", "plan", "source", "machine_login",
                "five_hour", "seven_day", "limits", "state", "fetched_at", "expires_at",
                "provider", "as_of", "quota_source", "removable", "origin"}
+EMPTY_CHECKER = {"last_run": None, "age_hours": None, "stale": True, "results": {}}
 GEMINI_USAGE = json.loads('''{"conversation_id":"","status":"SUCCESS","response":"Gemini Models\\tWeekly Limit Remaining\\t99%\\t2026-12-01T10:15:06Z\\n...","duration_seconds":0,"num_turns":0,"usage":{"input_tokens":0,"output_tokens":0,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":0},"command":{"name":"usage","data":{"description":"...","groups":[{"name":"Gemini Models","description":"Models within this group: Gemini 4 Neon, ...","buckets":[{"id":"gemini-weekly","name":"Weekly Limit Remaining","description":"...","window":"weekly","remaining_fraction":0.989983320236206,"reset_time":"2026-12-01T10:15:06Z"},{"id":"gemini-5h","name":"Five Hour Limit Remaining","description":"...","window":"5h","remaining_fraction":0.9899333119392395,"reset_time":"2026-11-24T15:15:06Z"}]},{"name":"Claude and GPT models","description":"Models within this group: Claude Opus 5.5, Claude Sonnet 5.5, GPT-OSS 120B","buckets":[{"id":"3p-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":1,"reset_time":"2026-12-01T10:15:18Z"},{"id":"3p-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":1,"reset_time":"2026-11-24T15:15:18Z"}]}]}}}''')
 
 
@@ -479,9 +480,9 @@ class ServerTests(unittest.TestCase):
                 self.assertEqual(self.request("POST", path, headers, body), (400, b'{"ok":false,"error":"invalid body"}'))
         self.assertFalse((self.home / "app").exists())
 
-    def test_server_version_is_351(self):
-        self.assertEqual(server.SERVER_VERSION, "3.5.2")
-        self.assertEqual(json.loads(self.request("GET", "/api/ping")[1]), {"ok": True, "version": "3.5.2"})
+    def test_server_version_is_360(self):
+        self.assertEqual(server.SERVER_VERSION, "3.6.0")
+        self.assertEqual(json.loads(self.request("GET", "/api/ping")[1]), {"ok": True, "version": "3.6.0"})
 
     def probe_response(self, headers=None):
         self.urlopen.side_effect = lambda *a, **k: Response(headers=headers)
@@ -1421,7 +1422,7 @@ def send(value):
     print(json.dumps(value), flush=True)
 initialize = receive()
 assert initialize == {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
-    "clientInfo": {"name": "claude-usage-widget", "version": "3.5.2"}}}
+    "clientInfo": {"name": "claude-usage-widget", "version": "3.6.0"}}}
 send({"method": "configWarning", "params": {}})
 send({"id": 1, "result": {}})
 assert receive() == {"jsonrpc": "2.0", "method": "initialized"}
@@ -1513,7 +1514,7 @@ sys.stdin.read()
         with patch.object(server, "fetch_usage", return_value=usage), patch.object(server, "fetch_account", return_value={"logged_in": False}):
             self.assertEqual(json.loads(self.request("GET", "/api/usage")[1]), usage)
             self.assertEqual(json.loads(self.request("GET", "/api/account")[1]), {"logged_in": False})
-        self.assertEqual(self.request("GET", "/api/ping"), (200, b'{"ok":true,"version":"3.5.2"}'))
+        self.assertEqual(self.request("GET", "/api/ping"), (200, b'{"ok":true,"version":"3.6.0"}'))
         for path in ("/", "/index.html"):
             code, body = self.request("GET", path)
             self.assertEqual(code, 200)
@@ -1585,6 +1586,9 @@ class CreditsTests(unittest.TestCase):
         for directory in self.dirs:
             directory.mkdir()
         self.key = self.home / "admin.key"
+        self.anthropic_keys = self.home / "admin-keys"
+        self.anthropic_keys.mkdir()
+        self.checker_log = self.home / "credit-check.log"
         self.anchor = "2026-11-20T00:00:00Z"
         self.now = datetime(2026, 11, 24, 12, tzinfo=timezone.utc).timestamp()
         self.data = {"providers": {
@@ -1601,11 +1605,14 @@ class CreditsTests(unittest.TestCase):
         self.enter(patch.object(Path, "home", return_value=self.home))
         self.enter(patch.dict(os.environ, {"HOME": str(self.home), "CREDITS_CONFIG": str(self.config),
                                           "API_CREDITS_LEDGER_DIRS": os.pathsep.join(map(str, self.dirs)),
-                                          "OPENAI_ADMIN_KEY_FILE": str(self.key)}))
+                                          "OPENAI_ADMIN_KEY_FILE": str(self.key),
+                                          "ANTHROPIC_ADMIN_KEY_DIR": str(self.anthropic_keys),
+                                          "CLAUDE_USAGE_CREDIT_LOG": str(self.checker_log)}))
         self.clock = self.enter(patch.object(server.time, "time", return_value=self.now))
         self.urlopen = self.enter(patch.object(server._credits_opener, "open",
                                                side_effect=AssertionError("network forbidden")))
         server._costs_cache.update(at=0, key=None, spent=None, ttl=0)
+        self.enter(patch.object(server, "_anthropic_costs_cache", {}))
         duplicate = self.entry("anthropic", 2.5)
         (self.dirs[0] / "one.jsonl").write_text("\n".join([
             duplicate, "not json", "[]", self.entry("anthropic", 900, "2026-11-19T00:00:00Z"),
@@ -1797,7 +1804,8 @@ class CreditsTests(unittest.TestCase):
         self.save_config()
         self.key.write_text("fixture-admin-key")
         with patch.object(server, "credit_ledger_spend", side_effect=AssertionError("manual provider has no ledger")), \
-                patch.object(server, "openai_credit_spend", side_effect=AssertionError("manual provider has no costs API")):
+                patch.object(server, "openai_credit_spend", side_effect=AssertionError("manual provider has no costs API")), \
+                patch.object(server, "anthropic_credit_spend", side_effect=AssertionError("manual provider has no admin API")):
             for provider_type in ("openai", "anthropic"):
                 self.clock.return_value = self.now
                 _, added = self.post_json("/api/credits/providers", {"type": provider_type,
@@ -2527,12 +2535,16 @@ class CreditsTests(unittest.TestCase):
         self.assertEqual(row["remaining"], 0)
         self.assertIsNone(row["next_expiry"])
         self.config.unlink()
-        self.assertEqual(json.loads(self.request("GET", "/api/credits")[1]), {"providers": [], "archived": []})
+        self.assertEqual(json.loads(self.request("GET", "/api/credits")[1]),
+                         {"providers": [], "archived": [], "checker": EMPTY_CHECKER})
 
     def test_credits_host_guard_and_bad_config(self):
         self.assertEqual(self.request("GET", "/api/credits", {"Host": "attacker.example"})[0], 403)
         self.config.write_text("malformed")
-        self.assertEqual(self.request("GET", "/api/credits"), (200, b'{"providers":[],"archived":[],"error":"config unreadable"}'))
+        code, body = self.request("GET", "/api/credits")
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(body), {"providers": [], "archived": [], "checker": EMPTY_CHECKER,
+                                           "error": "config unreadable"})
 
     def test_default_config_and_ledger_directories(self):
         fleet = self.home / "Dropbox/Macbook Pro/Happlen/agents/infra/fleet/api-credits"
@@ -2866,7 +2878,8 @@ class CreditsTests(unittest.TestCase):
                 self.config.write_text(content)
                 code, body = self.request("GET", "/api/credits")
                 self.assertEqual(code, 200)
-                self.assertEqual(json.loads(body), {"providers": [], "archived": [], "error": "config unreadable"})
+                self.assertEqual(json.loads(body), {"providers": [], "archived": [], "checker": EMPTY_CHECKER,
+                                                   "error": "config unreadable"})
 
     def add_claude_organization(self):
         original = self.data["providers"]["anthropic"]
@@ -3049,6 +3062,365 @@ class CreditsTests(unittest.TestCase):
         self.save_config()
         self.assertEqual(self.providers()["anthropic"], {
             "id": "anthropic", "type": "anthropic", "label": "anthropic", "error": "invalid provider", "removable": False})
+
+    def anthropic_key(self, account="anthropic", value="fixture-anthropic-admin-key"):
+        path = self.anthropic_keys / (account + "-admin.key")
+        path.write_text(value)
+        return path
+
+    def anthropic_bucket(self, start, end, *amounts):
+        return {"starting_at": start, "ending_at": end,
+                "results": [{"amount": amount, "currency": "USD"} for amount in amounts]}
+
+    def test_anthropic_completed_days_plus_ledger_windows_keep_ledger_provenance(self):
+        self.clean_ledgers()
+        self.anthropic_key()
+        anchor = "2026-11-20T19:00:00+07:00"
+        self.data["providers"]["anthropic"]["anchor"]["at"] = anchor
+        self.save_config()
+        buckets = [self.anthropic_bucket("2026-11-21T00:00:00Z", "2026-11-22T00:00:00Z", "12345.6"),
+                   self.anthropic_bucket("2026-11-22T00:00:00Z", "2026-11-23T00:00:00Z", "100"),
+                   self.anthropic_bucket("2026-11-24T00:00:00Z", "2026-11-25T00:00:00Z", "999999")]
+        self.urlopen.side_effect = lambda *args, **kwargs: Response({"data": buckets})
+        entries = [self.entry("anthropic", 90, "2026-11-20T11:59:59Z"),
+                   self.entry("anthropic", 1, anchor),
+                   self.entry("anthropic", 2, "2026-11-20T13:00:00Z"),
+                   self.entry("anthropic", 400, "2026-11-21T00:00:00Z"),
+                   self.entry("anthropic", 500, "2026-11-22T12:00:00Z"),
+                   self.entry("anthropic", 3, "2026-11-23T00:00:00Z"),
+                   self.entry("anthropic", 4, "2026-11-24T11:00:00Z"),
+                   self.entry("anthropic", 88, "2026-11-24T12:00:00Z"),
+                   self.entry("anthropic", 89, "2026-11-24T13:00:00Z"),
+                   self.account_entry("anthropic-pho", 50),
+                   self.account_entry("anthropic", 50, tool="agent_sdk")]
+        self.write_ledger(entries)
+        (self.dirs[1] / "replica.jsonl").write_text(entries[6] + "\n")
+        row = self.providers()["anthropic"]
+        self.assertAlmostEqual(row["spent_since_anchor"], 134.456)
+        self.assertAlmostEqual(row["remaining"], 65.494)
+        self.assertEqual(row["spend_source"], "anthropic_cost_report")
+        self.assertEqual(row["spend_note"], "cost report includes all org API usage")
+        self.assertEqual(row["spent_by_tool"], {"claude_api": 1086})
+        self.assertEqual(server.anthropic_credit_spend("anthropic", server.credit_timestamp(anchor)),
+                         (124.456, server.credit_timestamp("2026-11-23T00:00:00Z")))
+        self.assertEqual(self.urlopen.call_count, 1)
+
+    def test_anthropic_pagination_headers_and_thirty_minute_cache(self):
+        self.anthropic_key()
+        pages = [
+            {"data": [self.anthropic_bucket("2026-11-21T00:00:00Z", "2026-11-22T00:00:00Z", "12345.6")],
+             "has_more": True, "next_page": "page two/+"},
+            {"data": [self.anthropic_bucket("2026-11-22T00:00:00Z", "2026-11-23T00:00:00Z", "100", "50")],
+             "has_more": False}]
+        self.urlopen.side_effect = lambda *args, **kwargs: Response(pages.pop(0))
+        anchor = server.credit_timestamp(self.anchor)
+        expected = (124.956, server.credit_timestamp("2026-11-23T00:00:00Z"))
+        self.assertEqual(server.anthropic_credit_spend("anthropic", anchor), expected)
+        first, second = [call.args[0] for call in self.urlopen.call_args_list]
+        self.assertEqual(urlparse(first.full_url).scheme, "https")
+        self.assertEqual(urlparse(first.full_url).netloc, "api.anthropic.com")
+        self.assertEqual(urlparse(first.full_url).path, "/v1/organizations/cost_report")
+        self.assertEqual(parse_qs(urlparse(first.full_url).query), {
+            "starting_at": ["2026-11-21T00:00:00Z"], "bucket_width": ["1d"], "limit": ["31"]})
+        self.assertEqual(parse_qs(urlparse(second.full_url).query)["page"], ["page two/+"])
+        self.assertEqual(first.get_header("X-api-key"), "fixture-anthropic-admin-key")
+        self.assertEqual(first.get_header("Anthropic-version"), "2023-06-01")
+        self.assertEqual([call.kwargs for call in self.urlopen.call_args_list], [{"timeout": 20}] * 2)
+        self.clock.return_value += server.COSTS_CACHE_SECONDS - 1
+        self.assertEqual(server.anthropic_credit_spend("anthropic", anchor), expected)
+        self.assertEqual(self.urlopen.call_count, 2)
+        self.clock.return_value += 1
+        self.urlopen.side_effect = lambda *args, **kwargs: Response({"data": []})
+        self.assertEqual(server.anthropic_credit_spend("anthropic", anchor), (0, anchor + 86400))
+        self.assertEqual(self.urlopen.call_count, 3)
+
+    def test_anthropic_missing_empty_and_whitespace_keys_make_no_request(self):
+        anchor = server.credit_timestamp(self.anchor)
+        self.assertIsNone(server.anthropic_credit_spend("anthropic", anchor))
+        for value in ("", " ", "\n\t", "fixture key", "fixture\nkey"):
+            with self.subTest(value=value):
+                self.anthropic_key(value=value)
+                self.assertIsNone(server.anthropic_credit_spend("anthropic", anchor))
+                row = self.providers()["anthropic"]
+                self.assertEqual(row["spend_source"], "ledger")
+                self.assertEqual(row["spent_since_anchor"], 2.55)
+                self.assertNotIn("spend_note", row)
+        self.urlopen.assert_not_called()
+
+    def test_anthropic_default_key_directory_and_trimmed_key(self):
+        default = self.home / ".secrets/api-credits"
+        default.mkdir(parents=True)
+        (default / "anthropic-admin.key").write_text("  fixture-default-admin-key\n")
+        self.urlopen.side_effect = lambda *args, **kwargs: Response({"data": []})
+        with patch.dict(os.environ):
+            os.environ.pop("ANTHROPIC_ADMIN_KEY_DIR", None)
+            self.assertIsNotNone(server.anthropic_credit_spend("anthropic", server.credit_timestamp(self.anchor)))
+        self.assertEqual(self.urlopen.call_args.args[0].get_header("X-api-key"), "fixture-default-admin-key")
+
+    def test_anthropic_cache_and_key_files_are_scoped_per_ledger_account(self):
+        anchor = server.credit_timestamp(self.anchor)
+        for account in ("anthropic", "anthropic-pho", "anthropic-mahidol"):
+            self.anthropic_key(account, "fixture-key-" + account)
+        def respond(request, **kwargs):
+            account = request.get_header("X-api-key").removeprefix("fixture-key-")
+            amount = {"anthropic": "100", "anthropic-pho": "200", "anthropic-mahidol": "300"}[account]
+            return Response({"data": [self.anthropic_bucket(
+                "2026-11-21T00:00:00Z", "2026-11-22T00:00:00Z", amount)]})
+        self.urlopen.side_effect = respond
+        for _ in range(2):
+            for account, amount in (("anthropic", 1), ("anthropic-pho", 2), ("anthropic-mahidol", 3)):
+                self.assertEqual(server.anthropic_credit_spend(account, anchor)[0], amount)
+        self.assertEqual(self.urlopen.call_count, 3)
+        self.assertEqual(len(server._anthropic_costs_cache), 3)
+
+    def test_anthropic_http_401_and_timeout_fall_back_without_exposing_secrets(self):
+        self.anthropic_key()
+        error = HTTPError("https://api.anthropic.com", 401, "fixture-anthropic-admin-key",
+                          {"x-api-key": "fixture-anthropic-admin-key"}, None)
+        self.addCleanup(error.close)
+        for failure in (error, TimeoutError("fixture-anthropic-admin-key")):
+            with self.subTest(failure=type(failure).__name__):
+                server._anthropic_costs_cache.clear()
+                self.urlopen.side_effect = failure
+                with patch("sys.stdout", new_callable=io.StringIO) as stdout, \
+                        patch("sys.stderr", new_callable=io.StringIO) as stderr:
+                    code, body = self.request("GET", "/api/credits")
+                self.assertEqual(code, 200)
+                row = json.loads(body)["providers"][0]
+                self.assertEqual(row["spend_source"], "ledger")
+                self.assertEqual(row["spent_since_anchor"], 2.55)
+                self.assertNotIn("spend_note", row)
+                self.assertNotIn(b"fixture-anthropic-admin-key", body)
+                self.assertNotIn(b"x-api-key", body.lower())
+                self.assertEqual(stdout.getvalue() + stderr.getvalue(), "")
+                self.assertNotIn("fixture-anthropic-admin-key", repr(server._anthropic_costs_cache))
+
+    def test_anthropic_failure_retries_after_five_minutes_without_holding_lock(self):
+        self.anthropic_key()
+        locks = []
+        def fail(*args, **kwargs):
+            acquired = server._credits_lock.acquire(blocking=False)
+            locks.append(acquired)
+            if acquired:
+                server._credits_lock.release()
+            raise TimeoutError()
+        self.urlopen.side_effect = fail
+        self.assertEqual(self.providers()["anthropic"]["spend_source"], "ledger")
+        self.clock.return_value += server.COSTS_RETRY_SECONDS - 1
+        self.assertEqual(self.providers()["anthropic"]["spend_source"], "ledger")
+        self.assertEqual(locks, [True])
+        self.clock.return_value += 1
+        self.urlopen.side_effect = lambda *args, **kwargs: Response({"data": []})
+        self.assertEqual(self.providers()["anthropic"]["spend_source"], "anthropic_cost_report")
+        self.assertEqual(self.urlopen.call_count, 2)
+
+    def test_anthropic_force_anchor_change_key_rotation_and_removal_invalidate_cache(self):
+        key = self.anthropic_key()
+        anchor = server.credit_timestamp(self.anchor)
+        self.urlopen.side_effect = lambda *args, **kwargs: Response({"data": []})
+        for current, force in ((anchor, False), (anchor, True), (anchor + 1, False)):
+            self.assertIsNotNone(server.anthropic_credit_spend("anthropic", current, force=force))
+        key.write_text("fixture-rotated-admin-key")
+        self.assertIsNotNone(server.anthropic_credit_spend("anthropic", anchor + 1))
+        key.unlink()
+        self.assertIsNone(server.anthropic_credit_spend("anthropic", anchor + 1))
+        self.assertEqual(self.urlopen.call_count, 4)
+
+    def test_anthropic_empty_report_returns_start_and_uses_ledger_for_uncovered_time(self):
+        self.clean_ledgers()
+        self.anthropic_key()
+        self.urlopen.side_effect = lambda *args, **kwargs: Response({"data": []})
+        self.write_ledger([self.entry("anthropic", 1, self.anchor), self.entry("anthropic", 2)])
+        row = self.providers()["anthropic"]
+        self.assertEqual(row["spent_since_anchor"], 3)
+        self.assertEqual(row["spend_source"], "anthropic_cost_report")
+        self.assertEqual(server.anthropic_credit_spend("anthropic", server.credit_timestamp(self.anchor)),
+                         (0, server.credit_timestamp("2026-11-21T00:00:00Z")))
+
+    def test_anthropic_anchor_today_does_not_include_future_ledger_entries(self):
+        self.clean_ledgers()
+        self.anthropic_key()
+        self.data["providers"]["anthropic"]["anchor"]["at"] = "2026-11-24T10:00:00Z"
+        self.save_config()
+        self.write_ledger([self.entry("anthropic", 2, "2026-11-24T11:00:00Z"),
+                           self.entry("anthropic", 50, "2026-11-24T13:00:00Z")])
+        self.urlopen.side_effect = lambda *args, **kwargs: Response({"data": []})
+        self.assertEqual(self.providers()["anthropic"]["spent_since_anchor"], 2)
+
+    def test_anthropic_ignores_older_future_and_non_usd_buckets(self):
+        self.anthropic_key()
+        buckets = [self.anthropic_bucket("2026-11-20T00:00:00Z", "2026-11-21T00:00:00Z", "900"),
+                   self.anthropic_bucket("2026-11-23T00:00:00Z", "2026-11-24T00:00:00Z", "100"),
+                   self.anthropic_bucket("2026-11-24T00:00:00Z", "2026-11-25T00:00:00Z", "900")]
+        buckets[1]["results"].append({"amount": "invalid", "currency": "EUR"})
+        self.urlopen.side_effect = lambda *args, **kwargs: Response({"data": buckets})
+        self.assertEqual(server.anthropic_credit_spend("anthropic", server.credit_timestamp(self.anchor)),
+                         (1, server.credit_timestamp("2026-11-24T00:00:00Z")))
+
+    def test_anthropic_invalid_amounts_or_pages_fall_back_to_ledger(self):
+        self.anthropic_key()
+        for amount in (None, 123, True, "invalid", "-1", "NaN", "Infinity", "1e999"):
+            with self.subTest(amount=amount):
+                server._anthropic_costs_cache.clear()
+                body = {"data": [self.anthropic_bucket("2026-11-21T00:00:00Z", "2026-11-22T00:00:00Z", amount)]}
+                self.urlopen.side_effect = lambda *args, **kwargs: Response(body)
+                self.assertEqual(self.providers()["anthropic"]["spend_source"], "ledger")
+        for pages in ([{"data": [], "has_more": True}],
+                      [{"data": [], "has_more": True, "next_page": "same"}] * 2,
+                      [{"data": [], "has_more": True, "next_page": "next"}, TimeoutError()],
+                      [{"data": None}], [{"data": [{}]}]):
+            with self.subTest(pages=len(pages)):
+                server._anthropic_costs_cache.clear()
+                def respond(*args, **kwargs):
+                    page = pages.pop(0)
+                    if isinstance(page, Exception):
+                        raise page
+                    return Response(page)
+                self.urlopen.side_effect = respond
+                self.assertEqual(self.providers()["anthropic"]["spend_source"], "ledger")
+
+    def test_anthropic_account_name_cannot_read_outside_key_directory(self):
+        with patch.object(Path, "read_text", side_effect=AssertionError("unexpected key read")):
+            for account in ("../anthropic", "/tmp/anthropic", "", None, "a/b"):
+                self.assertIsNone(server.anthropic_credit_spend(account, self.now))
+        self.urlopen.assert_not_called()
+
+    def test_windowed_ledger_preserves_legacy_exclusive_anchor_and_partial_rules(self):
+        self.clean_ledgers()
+        start = server.credit_timestamp(self.anchor)
+        end = start + 86400
+        entries = [self.entry("anthropic", 1, self.anchor),
+                   self.entry("anthropic", 2, "2026-11-20T12:00:00Z"),
+                   self.entry("anthropic", 3, "2026-11-21T00:00:00Z"),
+                   self.entry("anthropic", None, "2026-11-22T00:00:00Z")]
+        self.write_ledger(entries)
+        (self.dirs[1] / "replica.jsonl").write_text(entries[1] + "\n")
+        legacy = server.credit_ledger_spend({"anthropic": {
+            "type": "anthropic", "ledger_account": "anthropic", "anchor_at": start}})["anthropic"]
+        self.assertEqual(legacy, (5, True, {"claude_api": 5}))
+        self.assertEqual(server.credit_ledger_window_spend("anthropic", [(start, end), (start, end)]),
+                         (3, False, {"claude_api": 3}))
+
+    def test_anthropic_partial_flag_only_uses_uncovered_ledger_windows(self):
+        self.clean_ledgers()
+        self.anthropic_key()
+        self.urlopen.side_effect = lambda *args, **kwargs: Response({"data": [self.anthropic_bucket(
+            "2026-11-21T00:00:00Z", "2026-11-22T00:00:00Z", "100")]})
+        self.write_ledger([self.entry("anthropic", None, "2026-11-21T12:00:00Z")])
+        self.assertNotIn("Upper bound:", self.providers()["anthropic"]["note"])
+        self.write_ledger([self.entry("anthropic", None, "2026-11-23T12:00:00Z")])
+        self.assertIn("Upper bound:", self.providers()["anthropic"]["note"])
+
+    def test_checker_accepts_three_timestamp_forms_and_newest_wins_per_provider(self):
+        self.checker_log.write_text("\n".join([
+            "2026-11-24T09:00:00Z anthropic action=updated",
+            "2026-11-24T17:00:00+07:00 anthropic_pho console=1 action=skipped:no-promo-balance-line",
+            "2026-11-24T18:00:00+0700 openai console=2 action=unchanged",
+            "2026-11-24T08:00:00Z anthropic action=old",
+            "2026-11-24T16:00:00+0700 anthropic_pho action=old",
+            "2026-11-24T08:00:00Z openai action=old"]) + "\n")
+        code, body = self.request("GET", "/api/credits")
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(body)["checker"], {
+            "last_run": "2026-11-24T11:00:00+00:00", "age_hours": 1.0, "stale": False,
+            "results": {"anthropic": "updated", "anthropic_pho": "skipped:no-promo-balance-line", "openai": "unchanged"}})
+
+    def test_checker_missing_empty_garbage_or_unreadable_never_raises(self):
+        self.assertEqual(server.credit_checker_status(), EMPTY_CHECKER)
+        for content in ("", "garbage\n", "not-a-time anthropic action=updated\n",
+                        "2026-11-24T10:00:00Z\n", "2026-11-24T10:00:00Z anthropic console=1\n",
+                        "2026-11-24T10:00:00Z anthropic action=\n"):
+            with self.subTest(content=content):
+                self.checker_log.write_text(content)
+                self.assertEqual(server.credit_checker_status(), EMPTY_CHECKER)
+        with patch.object(Path, "open", side_effect=OSError("private-file-error")):
+            self.assertEqual(server.credit_checker_status(), EMPTY_CHECKER)
+
+    def test_checker_garbage_lines_do_not_hide_valid_lines(self):
+        self.checker_log.write_bytes(b"garbage\n2026-11-24T10:45:00Z anthropic action=updated\n\xff\xfe\n"
+                                    b"2026-11-24T11:00:00Z openai no-action\n")
+        self.assertEqual(server.credit_checker_status(), {
+            "last_run": "2026-11-24T10:45:00+00:00", "age_hours": 1.2, "stale": False,
+            "results": {"anthropic": "updated"}})
+
+    def test_checker_stale_after_twenty_six_hours_uses_unrounded_age(self):
+        self.checker_log.write_text("2026-11-23T10:00:00Z anthropic action=updated\n")
+        self.assertEqual(server.credit_checker_status()["age_hours"], 26.0)
+        self.assertFalse(server.credit_checker_status()["stale"])
+        self.clock.return_value += 1
+        self.assertEqual(server.credit_checker_status()["age_hours"], 26.0)
+        self.assertTrue(server.credit_checker_status()["stale"])
+
+    def test_checker_future_timestamp_has_zero_float_age(self):
+        self.checker_log.write_text("2026-11-25T00:00:00Z anthropic action=updated\n")
+        status = server.credit_checker_status()
+        self.assertEqual(status["age_hours"], 0.0)
+        self.assertIsInstance(status["age_hours"], float)
+        self.assertFalse(status["stale"])
+
+    def test_checker_reads_at_most_last_sixty_four_kib_and_skips_truncated_line(self):
+        reads = []
+        class TailLog(io.BytesIO):
+            def read(self, size=-1):
+                reads.append(size)
+                return super().read(size)
+        content = (b"2026-11-25T00:00:00Z outside_tail action=ignored\n" + b"x" * (64 * 1024) +
+                   b"2026-11-25T00:00:00Z truncated action=ignored\n" +
+                   b"2026-11-24T11:00:00Z anthropic action=updated\n")
+        with patch.object(Path, "open", return_value=TailLog(content)):
+            status = server.credit_checker_status()
+        self.assertEqual(reads, [64 * 1024])
+        self.assertEqual(status["results"], {"anthropic": "updated"})
+        self.assertEqual(status["last_run"], "2026-11-24T11:00:00+00:00")
+
+    def test_checker_default_path(self):
+        default = self.home / ".cache/claude-usage/credit-check.log"
+        default.parent.mkdir(parents=True)
+        default.write_text("2026-11-24T11:00:00Z anthropic action=updated\n")
+        with patch.dict(os.environ):
+            os.environ.pop("CLAUDE_USAGE_CREDIT_LOG", None)
+            self.assertEqual(server.credit_checker_status()["results"], {"anthropic": "updated"})
+
+    def test_checker_is_included_even_when_config_is_missing_or_invalid(self):
+        self.checker_log.write_text("2026-11-24T11:00:00Z anthropic action=updated\n")
+        self.config.unlink()
+        self.assertEqual(json.loads(self.request("GET", "/api/credits")[1])["checker"]["age_hours"], 1.0)
+        self.config.write_text("invalid")
+        self.assertEqual(json.loads(self.request("GET", "/api/credits")[1])["checker"]["results"],
+                         {"anthropic": "updated"})
+
+    def test_anchor_freshness_on_every_successful_row_including_manual(self):
+        for row in self.providers().values():
+            self.assertEqual(row["anchor_age_hours"], 108.0)
+            self.assertIsInstance(row["anchor_age_hours"], float)
+            self.assertTrue(row["anchor_stale"])
+        _, added = self.post_json("/api/credits/providers", {"type": "anthropic", "label": "Manual", "balance": 42})
+        self.assertEqual(added["provider"]["anchor_age_hours"], 0.0)
+        self.assertIsInstance(added["provider"]["anchor_age_hours"], float)
+        self.assertFalse(added["provider"]["anchor_stale"])
+        self.clock.return_value += 49 * 3600
+        row = self.providers()[added["provider"]["id"]]
+        self.assertEqual(row["anchor_age_hours"], 49.0)
+        self.assertTrue(row["anchor_stale"])
+
+    def test_anchor_stale_after_forty_eight_hours_uses_unrounded_age(self):
+        anchor = server.credit_timestamp(self.anchor)
+        for elapsed, hours, stale in ((48 * 3600, 48.0, False), (48 * 3600 + 1, 48.0, True),
+                                      (12345, 3.4, False), (-3600, 0.0, False)):
+            with self.subTest(elapsed=elapsed):
+                self.clock.return_value = anchor + elapsed
+                for row in self.providers().values():
+                    self.assertEqual(row["anchor_age_hours"], hours)
+                    self.assertIsInstance(row["anchor_age_hours"], float)
+                    self.assertEqual(row["anchor_stale"], stale)
+
+    def test_error_provider_does_not_include_anchor_freshness(self):
+        self.data["providers"]["anthropic"]["anchor"]["at"] = "invalid"
+        self.save_config()
+        row = self.providers()["anthropic"]
+        self.assertIn("error", row)
+        self.assertNotIn("anchor_age_hours", row)
+        self.assertNotIn("anchor_stale", row)
 
     def test_ledger_ids_are_scoped_by_provider_and_account_and_deduplicated_across_dirs(self):
         self.clean_ledgers()

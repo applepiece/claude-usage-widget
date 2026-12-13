@@ -23,11 +23,12 @@ import time
 import urllib.request
 import urllib.error
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs, urlencode
 
-SERVER_VERSION = "3.5.2"
+SERVER_VERSION = "3.6.0"
 PORT = 8737
 SERVICE = "Claude Code-credentials"
 CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
@@ -1261,6 +1262,7 @@ def fetch_accounts():
 _credits_lock = threading.Lock()
 _credits_config_lock = threading.Lock()
 _costs_cache = {"at": 0.0, "key": None, "spent": None, "ttl": 0.0}
+_anthropic_costs_cache = {}
 CREDITS_TIMEZONE = timezone(timedelta(hours=7))
 COSTS_CACHE_SECONDS = 30 * 60
 COSTS_RETRY_SECONDS = 5 * 60
@@ -1325,6 +1327,16 @@ def credit_number(value):
 
 def credit_ledger_spend(providers):
     """Unknown/corrupt records make the affected provider's sum a lower bound."""
+    return _credit_ledger_spend(providers)
+
+
+def credit_ledger_window_spend(ledger_account, windows):
+    """Promo spend for one account in the union of half-open time windows."""
+    providers = {ledger_account: {"type": "anthropic", "ledger_account": ledger_account}}
+    return _credit_ledger_spend(providers, windows)[ledger_account]
+
+
+def _credit_ledger_spend(providers, windows=None):
     defaults = [Path.home() / "Dropbox/Macbook Pro/Happlen/agents/infra/fleet/api-credits/ledger",
                 Path.home() / ".local/state/api-credits/ledger"]
     override = os.environ.get("API_CREDITS_LEDGER_DIRS")
@@ -1373,12 +1385,14 @@ def credit_ledger_spend(providers):
                             else:
                                 identity = ("line", line.strip())
                             at = credit_timestamp(entry["ts"])
+                            if windows is not None and not any(start <= at < end for start, end in windows):
+                                continue
                             usd = credit_number(entry["usd"])
                             if identity in seen:
                                 continue
                             seen.add(identity)
                             for identifier in affected:
-                                if at > providers[identifier]["anchor_at"]:
+                                if windows is not None or at > providers[identifier]["anchor_at"]:
                                     totals[identifier].append(usd)
                                     if provider == "anthropic":
                                         by_tool[identifier].setdefault(entry["tool"], []).append(usd)
@@ -1455,6 +1469,117 @@ def openai_credit_spend(anchor, costs_day_baseline=None, force=False):
     return spent
 
 
+def credit_next_utc_midnight(anchor_ts):
+    day = datetime.fromtimestamp(anchor_ts, timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    return (day + timedelta(days=1)).timestamp()
+
+
+def anthropic_credit_spend(ledger_account, anchor_ts, force=False):
+    """Optional org-wide costs for completed UTC days; never expose API errors."""
+    try:
+        # Account names select a file inside the key directory, never a path.
+        if not isinstance(ledger_account, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", ledger_account):
+            return None
+        directory = Path(os.environ.get("ANTHROPIC_ADMIN_KEY_DIR", "~/.secrets/api-credits")).expanduser()
+        key = (directory / (ledger_account + "-admin.key")).read_text().strip()
+        if not key or any(c.isspace() for c in key):
+            return None
+        start = credit_next_utc_midnight(anchor_ts)
+    except (OSError, UnicodeError, ValueError, OverflowError):
+        return None
+    cache_key = (anchor_ts, hashlib.sha256(key.encode()).hexdigest())
+    now = time.time()
+    with _credits_lock:
+        cached = _anthropic_costs_cache.get(ledger_account)
+        if (not force and cached is not None and cached["key"] == cache_key
+                and now - cached["at"] < cached["ttl"]):
+            return cached["spent"]
+    spent = None
+    try:
+        amounts = []
+        covered_until = start
+        page = None
+        pages = set()
+        while True:
+            query = {"starting_at": datetime.fromtimestamp(start, timezone.utc).isoformat().replace("+00:00", "Z"),
+                     "bucket_width": "1d", "limit": 31}
+            if page is not None:
+                query["page"] = page
+            request = urllib.request.Request(
+                "https://api.anthropic.com/v1/organizations/cost_report?" + urlencode(query),
+                headers={"x-api-key": key, "anthropic-version": "2023-06-01"})
+            with _credits_opener.open(request, timeout=20) as response:
+                body = json.load(response)
+            for bucket in body["data"]:
+                beginning = credit_timestamp(bucket["starting_at"])
+                end = credit_timestamp(bucket["ending_at"])
+                if beginning < start or end <= beginning or end > now:
+                    continue
+                for result in bucket["results"]:
+                    if result.get("currency") == "USD":
+                        amount = result["amount"]
+                        if not isinstance(amount, str):
+                            raise ValueError("invalid costs amount")
+                        amounts.append(credit_number(float(Decimal(amount) / 100)))
+                covered_until = max(covered_until, end)
+            if not body.get("has_more", False):
+                break
+            page = body.get("next_page")
+            if not isinstance(page, str) or not page or page in pages:
+                raise ValueError("invalid costs pagination")
+            pages.add(page)
+        spent = (credit_number(math.fsum(amounts)), covered_until)
+    except Exception:
+        # HTTP errors can contain request headers. Never log or serialize them.
+        pass
+    with _credits_lock:
+        _anthropic_costs_cache[ledger_account] = {
+            "at": time.time(), "key": cache_key, "spent": spent,
+            "ttl": COSTS_CACHE_SECONDS if spent is not None else COSTS_RETRY_SECONDS}
+    return spent
+
+
+def credit_checker_status(now=None):
+    """Read a bounded log tail; a broken/missing checker must not break credits."""
+    status = {"last_run": None, "age_hours": None, "stale": True, "results": {}}
+    try:
+        path = Path(os.environ.get("CLAUDE_USAGE_CREDIT_LOG",
+                                   "~/.cache/claude-usage/credit-check.log")).expanduser()
+        with path.open("rb") as log:
+            log.seek(0, os.SEEK_END)
+            offset = max(0, log.tell() - 64 * 1024)
+            log.seek(offset)
+            tail = log.read(64 * 1024)
+        if offset:
+            tail = tail.partition(b"\n")[2]  # Discard a potentially truncated line.
+        latest = None
+        per_provider = {}
+        for line in tail.decode("utf-8", errors="replace").splitlines():
+            try:
+                fields = line.split()
+                date = credit_datetime(fields[0]).astimezone(timezone.utc)
+                at = date.timestamp()
+                provider = fields[1]
+                action = next(field[len("action="):] for field in fields[2:] if field.startswith("action="))
+                if (not re.fullmatch(r"[A-Za-z0-9_.-]+", provider) or not action
+                        or public_text(provider) is None or public_text(action) is None):
+                    continue
+                if at >= per_provider.get(provider, -math.inf):
+                    per_provider[provider] = at
+                    status["results"][provider] = action
+                if latest is None or at >= latest:
+                    latest = at
+                    status["last_run"] = date.isoformat()
+            except (ValueError, TypeError, IndexError, StopIteration, OverflowError):
+                continue
+        if latest is not None:
+            age = max(0.0, ((time.time() if now is None else now) - latest) / 3600)
+            status.update(age_hours=round(age, 1), stale=age > 26)
+    except Exception:
+        pass
+    return status
+
+
 def credit_grants(provider_type, data, anchor_at, now):
     """Build remaining-at-anchor buckets, preserving original grant amounts."""
     try:
@@ -1527,6 +1652,15 @@ def credit_provider(provider, provider_type, data, anchor_at, grants, extra, led
         exact = openai_credit_spend(anchor_at, data["anchor"].get("costs_day_baseline"))
         if exact is not None:
             spent, partial, source = exact, False, "openai_costs"
+    if provider_type == "anthropic" and not manual:
+        account = data.get("ledger_account", "anthropic")
+        exact = anthropic_credit_spend(account, anchor_at)
+        if exact is not None:
+            admin_spent, covered_until = exact
+            first_day = credit_next_utc_midnight(anchor_at)
+            gap_spent, partial, _ = credit_ledger_window_spend(
+                account, [(anchor_at, min(first_day, now)), (covered_until, now)])
+            spent, source = math.fsum((admin_spent, gap_spent)), "anthropic_cost_report"
     unallocated = spent
     for grant in grants:
         used = min(unallocated, grant["remaining"])
@@ -1553,8 +1687,12 @@ def credit_provider(provider, provider_type, data, anchor_at, grants, extra, led
         "spent_since_anchor": spent, "spend_source": source, "anchor_at": data["anchor"]["at"],
         "next_expiry": ({"date": next_grant["date"], "amount": next_grant["remaining"]} if next_grant else None),
         "console": data["console"], "stale_days": max(0, int((now - anchor_at) // 86400)), "note": note,
+        "anchor_age_hours": round(max(0.0, (now - anchor_at) / 3600), 1),
+        "anchor_stale": now - anchor_at > 48 * 3600,
         "removable": manual,
     }
+    if source == "anthropic_cost_report":
+        row["spend_note"] = "cost report includes all org API usage"
     if extra is not None:
         row["extra"] = extra
     if isinstance(data.get("org"), str) and data["org"]:
@@ -1600,6 +1738,8 @@ def credits_config_path():
 
 
 def fetch_credits():
+    now = time.time()
+    empty = {"providers": [], "archived": [], "checker": credit_checker_status(now)}
     path = credits_config_path()
     try:
         config = json.loads(path.read_text())
@@ -1607,10 +1747,9 @@ def fetch_credits():
         if not isinstance(providers, dict):
             raise ValueError()
     except FileNotFoundError:
-        return {"providers": [], "archived": []}
+        return empty
     except (OSError, UnicodeError, ValueError, TypeError, KeyError):
-        return {"providers": [], "archived": [], "error": "config unreadable"}
-    now = time.time()
+        return {**empty, "error": "config unreadable"}
     prepared = {}
     errors = {}
     for provider, data in providers.items():
@@ -1657,7 +1796,7 @@ def fetch_credits():
                         row[field] = public_text(data[field]) if field == "label" else data[field]
         result.append(row)
     archived = config.get("archived_providers", {})
-    return {"providers": result, "updated_at": now,
+    return {"providers": result, "updated_at": now, "checker": empty["checker"],
             "archived": [{"id": key, "label": public_text(data.get("label")) or public_text(key),
                           "archived_at": public_text(data.get("archived_at"))}
                          for key, data in (archived.items() if isinstance(archived, dict) else [])

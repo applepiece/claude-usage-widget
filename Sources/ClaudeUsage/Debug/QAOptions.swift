@@ -175,7 +175,7 @@ extension AppDelegate {
     private func showQACreditCards() {
         let now = Date()
         let rows = CreditSamples.providers(now: now).map { provider in
-            CreditRowPresentation(provider, updatedAt: now, now: now)
+            CreditRowPresentation(provider, updatedAt: now, now: now, checker: CreditSamples.checker(now: now))
         }
         let cards = rows.map { CreditCardView(presentation: $0.card, warning: $0.warning) }
         let height = cards.reduce(CGFloat(12)) { $0 + $1.frame.height + 30 }

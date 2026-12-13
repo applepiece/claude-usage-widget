@@ -6,10 +6,32 @@ public struct CreditsResponse: Decodable, Sendable {
     public let updatedAt: Double?
     public let error: String?
     public let archived: [ArchivedCreditProvider]?
+    public let checker: CreditChecker?
 
     enum CodingKeys: String, CodingKey {
-        case providers, error, archived
+        case providers, error, archived, checker
         case updatedAt = "updated_at"
+    }
+}
+
+public struct CreditChecker: Decodable, Sendable {
+    public let lastRun: String?
+    public let ageHours: Double?
+    public let stale: Bool?
+    public let results: [String: String]?
+
+    public init(lastRun: String? = nil, ageHours: Double? = nil, stale: Bool? = nil,
+                results: [String: String]? = nil) {
+        self.lastRun = lastRun
+        self.ageHours = ageHours
+        self.stale = stale
+        self.results = results
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case stale, results
+        case lastRun = "last_run"
+        case ageHours = "age_hours"
     }
 }
 
@@ -35,6 +57,7 @@ public enum CreditSpendSource: String, Decodable, Sendable {
     case ledger
     case ledgerPartial = "ledger_partial"
     case openAICosts = "openai_costs"
+    case anthropicCostReport = "anthropic_cost_report"
     case manual
 }
 
@@ -56,7 +79,10 @@ public struct CreditProvider: Decodable, Sendable, Identifiable {
     public let granted: Double?
     public let spentSinceAnchor: Double?
     public let spendSource: CreditSpendSource?
+    public let spendNote: String?
     public let anchorAt: String?
+    public let anchorAgeHours: Double?
+    public let anchorStale: Bool?
     public let nextExpiry: CreditExpiry?
     public let console: String?
     public let staleDays: Int?
@@ -78,7 +104,8 @@ public struct CreditProvider: Decodable, Sendable, Identifiable {
                 staleDays: Int = 0, note: String? = nil, extra: Double? = nil, error: String? = nil,
                 org: String? = nil, account: String? = nil, anchorBalance: Double? = nil,
                 spentByTool: [String: Double]? = nil, estimated: Bool? = nil,
-                estimatedSince: String? = nil, renews: CreditExpiry? = nil, removable: Bool? = nil) {
+                estimatedSince: String? = nil, renews: CreditExpiry? = nil, removable: Bool? = nil,
+                spendNote: String? = nil, anchorAgeHours: Double? = nil, anchorStale: Bool? = nil) {
         self.id = id
         self.type = type
         self.label = label
@@ -86,7 +113,10 @@ public struct CreditProvider: Decodable, Sendable, Identifiable {
         self.granted = granted
         self.spentSinceAnchor = spentSinceAnchor
         self.spendSource = spendSource
+        self.spendNote = spendNote
         self.anchorAt = anchorAt
+        self.anchorAgeHours = anchorAgeHours
+        self.anchorStale = anchorStale
         self.nextExpiry = nextExpiry
         self.console = console
         self.staleDays = staleDays
@@ -108,7 +138,10 @@ public struct CreditProvider: Decodable, Sendable, Identifiable {
         case estimatedSince = "estimated_since"
         case spentSinceAnchor = "spent_since_anchor"
         case spendSource = "spend_source"
+        case spendNote = "spend_note"
         case anchorAt = "anchor_at"
+        case anchorAgeHours = "anchor_age_hours"
+        case anchorStale = "anchor_stale"
         case nextExpiry = "next_expiry"
         case staleDays = "stale_days"
         case anchorBalance = "anchor_balance"
@@ -134,6 +167,11 @@ public struct CreditProvider: Decodable, Sendable, Identifiable {
 
 /// Pure sample data shared by QA mode, menu previews and regression tests.
 public enum CreditSamples {
+    public static func checker(now: Date = Date()) -> CreditChecker {
+        CreditChecker(lastRun: ISO8601DateFormatter().string(from: now.addingTimeInterval(-72 * 3600)),
+                      ageHours: 72, stale: true, results: ["anthropic_sample-c": "Console unavailable"])
+    }
+
     public static func providers(now: Date = Date()) -> [CreditProvider] {
         let iso = ISO8601DateFormatter()
         let anchor = iso.string(from: now)
@@ -155,11 +193,12 @@ public enum CreditSamples {
                            anchorBalance: 200, spentByTool: ["claude_api_agent": 170, "claude_api": 6]),
             CreditProvider(id: "anthropic_sample-c", type: "anthropic", label: "Claude API · sample-c",
                            remaining: 402.77, granted: 500, spentSinceAnchor: 83.56,
-                           anchorAt: iso.string(from: now.addingTimeInterval(-16 * 86400)),
+                           spendSource: .anthropicCostReport, anchorAt: iso.string(from: now.addingTimeInterval(-16 * 86400)),
                            nextExpiry: CreditExpiry(date: expiry, amount: 402.77),
                            console: "https://platform.claude.com/settings/billing",
                            staleDays: 16, org: "user.sample-c · Example Organization C", account: "sample-c",
-                           anchorBalance: 486.33, spentByTool: ["research.mjs": 83.56]),
+                           anchorBalance: 486.33, spentByTool: ["research.mjs": 83.56],
+                           anchorAgeHours: 16 * 24, anchorStale: true),
             CreditProvider(id: "openai", type: "openai", label: "OpenAI API", remaining: 90.08, granted: 111,
                            spentSinceAnchor: 20.92, spendSource: .costsAPI, anchorAt: anchor,
                            nextExpiry: CreditExpiry(date: iso.string(from: now.addingTimeInterval(2 * 86400)), amount: 28.66),
@@ -173,17 +212,21 @@ public struct CreditSnapshot: Sendable {
     public var providers: [CreditProvider]
     public var updatedAt: Date?
     public var archived: [ArchivedCreditProvider]
+    public var checker: CreditChecker?
 
-    public init(providers: [CreditProvider] = [], updatedAt: Date? = nil, archived: [ArchivedCreditProvider] = []) {
+    public init(providers: [CreditProvider] = [], updatedAt: Date? = nil, archived: [ArchivedCreditProvider] = [],
+                checker: CreditChecker? = nil) {
         self.providers = providers
         self.updatedAt = updatedAt
         self.archived = archived
+        self.checker = checker
     }
 
     public mutating func receive(_ response: CreditsResponse?, now: Date) {
         guard let response, response.error == nil else { return }
         providers = response.providers
         archived = response.archived ?? []
+        checker = response.checker
         updatedAt = now
     }
 }
@@ -197,6 +240,7 @@ public struct CreditRowPresentation: Sendable {
     public let card: CreditCardPresentation
     public let annotation: String
     public let detail: String
+    public let accessibilityLabel: String
     public let showsMeter: Bool
     public let fraction: Double
     public let warningReason: CreditWarning?
@@ -205,9 +249,10 @@ public struct CreditRowPresentation: Sendable {
     public var unavailable: Bool { !provider.hasBalance }
 
     public init(_ provider: CreditProvider, updatedAt: Date?, now: Date,
-                warnDays: Int = 7, locale: Locale = .current, timeZone: TimeZone = .current) {
+                checker: CreditChecker? = nil, warnDays: Int = 7,
+                locale: Locale = .current, timeZone: TimeZone = .current) {
         self.provider = provider
-        card = CreditCardPresentation(provider, now: now, locale: locale, timeZone: timeZone)
+        card = CreditCardPresentation(provider, now: now, checker: checker, locale: locale, timeZone: timeZone)
         shortLabel = Self.shortLabel(provider.label)
         stale = CreditFormatting.isStale(updatedAt: updatedAt, now: now)
         detailItems = CreditFormatting.detailItems(provider, updatedAt: updatedAt, now: now, locale: locale, timeZone: timeZone)
@@ -235,6 +280,7 @@ public struct CreditRowPresentation: Sendable {
         }
         detail = ([shortLabel, amount] + detailItems + [annotation, provider.note])
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        accessibilityLabel = detail + (provider.anchorStale == true || checker?.stale == true ? " ⚠️" : "")
     }
 
     public static func shortLabel(_ label: String) -> String {
@@ -264,9 +310,12 @@ public struct CreditCardPresentation: Sendable {
     public let purchasedLine: String?
     public let statusKind: StatusKind
     public let statusText: String
+    public let sourceLine: String?
+    public let sourceWarning: Bool
+    public let checkerLine: String?
     public let accessibilityLabel: String
 
-    public init(_ provider: CreditProvider, now: Date, locale: Locale = .current,
+    public init(_ provider: CreditProvider, now: Date, checker: CreditChecker? = nil, locale: Locale = .current,
                 timeZone: TimeZone = .current) {
         amountText = provider.hasBalance ? CreditFormatting.amount(provider.remaining ?? 0,
             partial: provider.spendSource == .ledgerPartial, estimated: provider.estimated == true) : "—"
@@ -339,7 +388,11 @@ public struct CreditCardPresentation: Sendable {
                 statusText = String(localized: "Usage tracked live", locale: locale)
             }
         }
-        let summary = [amountLine, renewalLine, purchasedLine, statusText]
+        sourceWarning = false
+        sourceLine = CreditFormatting.sourceLine(provider, locale: locale)
+        checkerLine = provider.spendSource == .manual || provider.providerType == "manual" ? nil
+            : CreditFormatting.checkerLine(checker, now: now, locale: locale)
+        let summary = [amountLine, renewalLine, purchasedLine, statusText, sourceLine, checkerLine]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
         accessibilityLabel = String(localized: "\(summary).", locale: locale)
     }
@@ -405,7 +458,8 @@ public struct CreditsMenuPresentation: Sendable {
     }
 
     public init(providers: [CreditProvider], display: CreditsDisplay, updatedAt: Date?, now: Date,
-                warnDays: Int = 7, locale: Locale = .current, timeZone: TimeZone = .current) {
+                checker: CreditChecker? = nil, warnDays: Int = 7,
+                locale: Locale = .current, timeZone: TimeZone = .current) {
         self.display = providers.isEmpty ? .off : display
         let healthy = providers.filter(\.hasBalance)
         totalRemaining = healthy.reduce(0) { $0 + max(0, $1.remaining ?? 0) }
@@ -414,7 +468,8 @@ public struct CreditsMenuPresentation: Sendable {
         let unavailable = providers.count - healthy.count
         totalAmount = total + (unavailable > 0 ? String(localized: " · \(unavailable) unavailable", locale: locale) : "")
         rows = self.display == .off ? [] : providers.map {
-            CreditRowPresentation($0, updatedAt: updatedAt, now: now, warnDays: warnDays, locale: locale, timeZone: timeZone)
+            CreditRowPresentation($0, updatedAt: updatedAt, now: now, checker: checker,
+                                  warnDays: warnDays, locale: locale, timeZone: timeZone)
         }
         let warnings = rows.filter(\.warning)
         // Imminent expiries come first, then the lowest remaining fraction.
@@ -449,6 +504,41 @@ public struct CreditsMenuPresentation: Sendable {
 
 /// USD balances and localized expiry dates, independent of AppKit and wall time.
 public enum CreditFormatting {
+    private static func ageText(hours: Double?, locale: Locale) -> String? {
+        guard let hours, hours.isFinite, hours >= 0, hours < Double(Int.max) else { return nil }
+        if hours < 48 {
+            let count = Int(hours)
+            return String(localized: "\(count) h", locale: locale)
+        }
+        let count = Int(hours / 24)
+        return String(localized: "\(count) d", locale: locale)
+    }
+
+    fileprivate static func sourceLine(_ provider: CreditProvider, locale: Locale) -> String? {
+        let source: String?
+        switch provider.spendSource {
+        case .anthropicCostReport: source = String(localized: "Admin cost report", locale: locale)
+        case .costsAPI, .openAICosts: source = String(localized: "OpenAI costs", locale: locale)
+        case .ledger, .ledgerPartial: source = String(localized: "Envoy ledger", locale: locale)
+        case .manual: source = String(localized: "Manual", locale: locale)
+        case nil: source = nil
+        }
+        guard let source else { return nil }
+        return String(localized: "Source: \(source)", locale: locale)
+    }
+
+    fileprivate static func checkerLine(_ checker: CreditChecker?, now: Date, locale: Locale) -> String? {
+        guard let checker, checker.stale == true else { return nil }
+        guard let lastRun = checker.lastRun else {
+            return String(localized: "⚠️ Daily balance check has never run", locale: locale)
+        }
+        if let age = ageText(hours: checker.ageHours, locale: locale)
+            ?? ageText(hours: parseISO(lastRun).map { max(0, now.timeIntervalSince($0) / 3600) }, locale: locale) {
+            return String(localized: "⚠️ Daily balance check has not run for \(age)", locale: locale)
+        }
+        return String(localized: "⚠️ Daily balance check is overdue", locale: locale)
+    }
+
     public static func amount(_ remaining: Double, partial: Bool = false, estimated: Bool = false) -> String {
         (estimated ? "≈" : (partial ? "≤" : "")) + dollars(remaining, fixedDecimals: true)
     }
@@ -548,6 +638,7 @@ public enum CreditFormatting {
             items.append(String(localized: "Purchased balance \(value)", locale: locale))
         }
         switch provider.spendSource {
+        case .anthropicCostReport: items.append(String(localized: "Source: Admin cost report", locale: locale))
         case .ledger, .ledgerPartial: items.append(String(localized: "Source: bridge ledger", locale: locale))
         case .costsAPI, .openAICosts: items.append(String(localized: "Source: OpenAI costs API", locale: locale))
         case .manual: items.append(String(localized: "Source: manual balance", locale: locale))

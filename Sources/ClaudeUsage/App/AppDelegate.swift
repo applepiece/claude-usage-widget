@@ -75,7 +75,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     ArchivedCreditProvider(id: "archived-work", label: "work", archivedAt: "2026-12-01T00:00:00Z"),
                 ])
             } else {
-                model.creditSnapshot = CreditSnapshot(providers: CreditSamples.providers(), updatedAt: Date())
+                model.creditSnapshot = CreditSnapshot(providers: CreditSamples.providers(), updatedAt: Date(),
+                                                      checker: CreditSamples.checker())
             }
             if qa.open == "account-shortname", accounts.count >= 2 {
                 preferences.setShortName("WORK", for: accounts[0].id)

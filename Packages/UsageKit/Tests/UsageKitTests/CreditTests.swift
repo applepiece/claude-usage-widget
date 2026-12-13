@@ -20,6 +20,8 @@ struct CreditTests {
         #expect(response.providers[0].estimated == nil)
         #expect(response.providers[0].estimatedSince == nil)
         #expect(response.providers[0].renews == nil)
+        #expect(response.providers.allSatisfy { $0.anchorAgeHours == nil && $0.anchorStale == nil && $0.spendNote == nil })
+        #expect(response.checker == nil)
         #expect(response.providers[1].spendSource == .costsAPI)
         #expect(response.providers[1].nextExpiry == nil)
         #expect(response.providers[1].extra == nil)
@@ -27,6 +29,66 @@ struct CreditTests {
         #expect(response.updatedAt == 1795236600)
         let missing = try JSONDecoder().decode(CreditsResponse.self, from: Data(#"{"providers":[]}"#.utf8))
         #expect(missing.providers.isEmpty && missing.updatedAt == nil)
+        #expect(missing.checker == nil)
+    }
+
+    @Test func freshnessAndCheckerFieldsDecode() throws {
+        let response = try JSONDecoder().decode(CreditsResponse.self, from: Data("""
+        {"providers":[{"id":"anthropic","label":"Claude API","remaining":75,"granted":100,
+          "anchor_age_hours":72.5,"anchor_stale":true,"spend_source":"anthropic_cost_report",
+          "spend_note":"Includes all organization usage"}],
+         "checker":{"last_run":"2026-12-04T12:00:00Z","age_hours":72.25,"stale":true,
+          "results":{"anthropic":"ok","openai":"console unavailable"}}}
+        """.utf8))
+        let provider = try #require(response.providers.first)
+        #expect(provider.remaining == 75 && provider.granted == 100)
+        #expect(provider.anchorAgeHours == 72.5)
+        #expect(provider.anchorStale == true)
+        #expect(provider.spendSource == .anthropicCostReport)
+        #expect(provider.spendNote == "Includes all organization usage")
+        let checker = try #require(response.checker)
+        #expect(checker.lastRun == "2026-12-04T12:00:00Z")
+        #expect(checker.ageHours == 72.25)
+        #expect(checker.stale == true)
+        #expect(checker.results == ["anthropic": "ok", "openai": "console unavailable"])
+    }
+
+    @Test func freshnessFieldsAcceptNullAndCheckerFieldsAreOptional() throws {
+        let response = try JSONDecoder().decode(CreditsResponse.self, from: Data("""
+        {"providers":[{"id":"nulls","label":"Nulls","anchor_age_hours":null,
+          "anchor_stale":null,"spend_source":null,"spend_note":null}],
+         "checker":{"last_run":null,"age_hours":null,"stale":true,"results":{}}}
+        """.utf8))
+        let provider = try #require(response.providers.first)
+        #expect(provider.anchorAgeHours == nil && provider.anchorStale == nil)
+        #expect(provider.spendSource == nil && provider.spendNote == nil)
+        let checker = try #require(response.checker)
+        #expect(checker.lastRun == nil && checker.ageHours == nil)
+        #expect(checker.stale == true && checker.results == [:])
+        for payload in ["{}", #"{"last_run":null,"age_hours":null,"stale":null,"results":null}"#] {
+            let optional = try JSONDecoder().decode(CreditChecker.self, from: Data(payload.utf8))
+            #expect(optional.lastRun == nil && optional.ageHours == nil && optional.stale == nil && optional.results == nil)
+        }
+        let null = try JSONDecoder().decode(CreditsResponse.self, from: Data(#"{"providers":[],"checker":null}"#.utf8))
+        #expect(null.checker == nil)
+    }
+
+    @Test func checkerSnapshotSurvivesFailuresAndClearsOnLegacySuccess() throws {
+        let now = Date(timeIntervalSince1970: 100)
+        let response = try JSONDecoder().decode(CreditsResponse.self, from: Data("""
+        {"providers":[],"checker":{"last_run":null,"age_hours":null,"stale":true,"results":{}}}
+        """.utf8))
+        var snapshot = CreditSnapshot()
+        snapshot.receive(response, now: now)
+        #expect(snapshot.checker?.stale == true)
+        snapshot.receive(nil, now: now.addingTimeInterval(1))
+        let failed = try JSONDecoder().decode(CreditsResponse.self, from: Data(
+            #"{"providers":[],"error":"unavailable"}"#.utf8))
+        snapshot.receive(failed, now: now.addingTimeInterval(2))
+        #expect(snapshot.checker?.stale == true && snapshot.updatedAt == now)
+        let legacy = try JSONDecoder().decode(CreditsResponse.self, from: Data(#"{"providers":[]}"#.utf8))
+        snapshot.receive(legacy, now: now.addingTimeInterval(3))
+        #expect(snapshot.checker == nil && snapshot.updatedAt == now.addingTimeInterval(3))
     }
 
     @Test func amountsHaveExactlyTwoDecimals() {

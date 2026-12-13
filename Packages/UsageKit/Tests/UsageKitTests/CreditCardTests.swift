@@ -9,15 +9,18 @@ struct CreditCardTests {
 
     private func provider(granted: Double = 100, partial: Bool = false, staleDays: Int = 0,
                           extra: Double? = nil, estimated: Bool? = nil, estimatedSince: String? = nil,
-                          renews: CreditExpiry? = nil, expiry: CreditExpiry? = nil) -> CreditProvider {
+                          renews: CreditExpiry? = nil, expiry: CreditExpiry? = nil,
+                          spendSource: CreditSpendSource = .ledger, anchorAgeHours: Double? = nil,
+                          anchorStale: Bool? = nil) -> CreditProvider {
         CreditProvider(id: "fixture-provider", label: "Example API", remaining: 75, granted: granted,
-                       spendSource: partial ? .ledgerPartial : .ledger, anchorAt: "2026-12-07T00:00:00Z",
+                       spendSource: partial ? .ledgerPartial : spendSource, anchorAt: "2026-12-07T00:00:00Z",
                        nextExpiry: expiry, console: "https://example.com/billing", staleDays: staleDays, extra: extra,
-                       estimated: estimated, estimatedSince: estimatedSince, renews: renews)
+                       estimated: estimated, estimatedSince: estimatedSince, renews: renews,
+                       anchorAgeHours: anchorAgeHours, anchorStale: anchorStale)
     }
 
-    private func card(_ provider: CreditProvider) -> CreditCardPresentation {
-        CreditCardPresentation(provider, now: now, locale: locale, timeZone: utc)
+    private func card(_ provider: CreditProvider, checker: CreditChecker? = nil) -> CreditCardPresentation {
+        CreditCardPresentation(provider, now: now, checker: checker, locale: locale, timeZone: utc)
     }
 
     @Test func renewalFieldsDecodeValuesAndNulls() throws {
@@ -48,7 +51,8 @@ struct CreditCardTests {
         #expect(value.purchasedLine == nil)
         #expect(value.statusKind == .ok)
         #expect(value.statusText == "Checked 7 Dec · usage tracked live")
-        #expect(value.accessibilityLabel == "$75.00 left, of $100, Checked 7 Dec · usage tracked live.")
+        #expect(value.sourceLine == "Source: Envoy ledger")
+        #expect(value.accessibilityLabel == "$75.00 left, of $100, Checked 7 Dec · usage tracked live, Source: Envoy ledger.")
     }
 
     @Test func statusPriorityAndQualifiersAreSharedWithMainRow() {
@@ -169,6 +173,10 @@ struct CreditCardTests {
         let samples = CreditSamples.providers(now: now)
         #expect(samples.map { card($0).statusKind } == [.estimated, .partial, .stale, .ok])
         #expect(samples.allSatisfy { !($0.org ?? "").contains("@") && !($0.account ?? "").contains("@") })
+        let stale = card(samples[2], checker: CreditSamples.checker(now: now))
+        #expect(stale.sourceLine == "Source: Admin cost report")
+        #expect(!stale.sourceWarning)
+        #expect(stale.checkerLine == "⚠️ Daily balance check has not run for 3 d")
     }
 
     @Test func settingsSummaryReusesCardAmountAndRenewalWithoutGrantOrProvenance() {
@@ -183,6 +191,102 @@ struct CreditCardTests {
         #expect(!renewed.balanceSummary.contains(renewed.statusText))
         let expiry = card(provider(expiry: CreditExpiry(date: "2026-12-09", amount: 100)))
         #expect(expiry.balanceSummary == "$75.00 left · expires 9 Dec (in 2 days)")
+    }
+
+    @Test func sourceLineNamesEachSpendSourceIncludingLegacyAliases() {
+        let cases: [(CreditSpendSource, String)] = [
+            (.anthropicCostReport, "Source: Admin cost report"), (.openAICosts, "Source: OpenAI costs"),
+            (.costsAPI, "Source: OpenAI costs"), (.ledger, "Source: Envoy ledger"),
+            (.ledgerPartial, "Source: Envoy ledger"), (.manual, "Source: Manual"),
+        ]
+        for (source, line) in cases {
+            let value = card(provider(spendSource: source, anchorAgeHours: 4.75))
+            #expect(value.sourceLine == line)
+            #expect(!value.sourceWarning)
+            #expect(value.checkerLine == nil)
+        }
+    }
+
+    @Test func checkerAgesUseHoursBelow48AndWholeDaysFrom48() {
+        for (hours, text) in [(0.0, "0 h"), (1.9, "1 h"), (47.99, "47 h"), (48.0, "2 d"), (71.99, "2 d"), (72.0, "3 d")] {
+            let value = card(provider(anchorAgeHours: hours), checker: CreditChecker(
+                lastRun: "2026-12-04T12:00:00Z", ageHours: hours, stale: true))
+            #expect(value.sourceLine == "Source: Envoy ledger")
+            #expect(value.checkerLine == "⚠️ Daily balance check has not run for \(text)")
+        }
+    }
+
+    @Test func staleAnchorsKeepSourceSecondaryAndWarnInAccessibilityLabel() {
+        for flag in [nil, false, true] as [Bool?] {
+            let provider = provider(anchorAgeHours: 72, anchorStale: flag)
+            let value = card(provider)
+            #expect(!value.sourceWarning)
+            #expect(value.sourceLine == "Source: Envoy ledger")
+            let row = CreditRowPresentation(provider, updatedAt: now, now: now, locale: locale, timeZone: utc)
+            #expect(row.accessibilityLabel == row.detail + (flag == true ? " ⚠️" : ""))
+        }
+    }
+
+    @Test func checkerWarningsRequireStaleAndExcludeManualProviders() throws {
+        for checker in [nil, CreditChecker(stale: false), CreditChecker()] as [CreditChecker?] {
+            #expect(card(provider(), checker: checker).checkerLine == nil)
+        }
+        let never = CreditChecker(stale: true)
+        let warning = card(provider(), checker: never)
+        #expect(warning.checkerLine == "⚠️ Daily balance check has never run")
+        #expect(warning.accessibilityLabel.contains("⚠️ Daily balance check has never run"))
+        #expect(card(provider(spendSource: .manual), checker: never).checkerLine == nil)
+        let manual = try JSONDecoder().decode(CreditProvider.self, from: Data(
+            #"{"id":"custom","type":"manual","label":"Manual provider"}"#.utf8))
+        #expect(card(manual, checker: never).checkerLine == nil)
+        #expect(card(provider(spendSource: .manual, anchorAgeHours: 72, anchorStale: true), checker: never)
+            .sourceLine == "Source: Manual")
+    }
+
+    @Test func sourceOmitsAnchorAgeWhileCheckerAgeFallsBackToTimestamp() throws {
+        #expect(card(provider()).sourceLine == "Source: Envoy ledger")
+        let checker = CreditChecker(lastRun: "2026-12-04T12:00:00Z", stale: true)
+        #expect(card(provider(), checker: checker).checkerLine == "⚠️ Daily balance check has not run for 3 d")
+        let missing = try JSONDecoder().decode(CreditProvider.self, from: Data(
+            #"{"id":"old","label":"Legacy provider"}"#.utf8))
+        #expect(card(missing).sourceLine == nil)
+        let sourceOnly = try JSONDecoder().decode(CreditProvider.self, from: Data(
+            #"{"id":"old","label":"Legacy provider","spend_source":"manual"}"#.utf8))
+        #expect(card(sourceOnly).sourceLine == "Source: Manual")
+        let ageOnly = try JSONDecoder().decode(CreditProvider.self, from: Data(
+            #"{"id":"old","label":"Legacy provider","anchor_age_hours":48}"#.utf8))
+        #expect(card(ageOnly).sourceLine == nil)
+        let staleAnchorOnly = try JSONDecoder().decode(CreditProvider.self, from: Data(
+            #"{"id":"old","label":"Legacy provider","anchor_at":"2026-12-04T12:00:00Z","anchor_stale":true}"#.utf8))
+        #expect(card(staleAnchorOnly).sourceLine == nil)
+        #expect(!card(staleAnchorOnly).sourceWarning)
+        for invalid in [Double.nan, .infinity, -1, Double.greatestFiniteMagnitude] {
+            #expect(card(provider(anchorAgeHours: invalid)).sourceLine == "Source: Envoy ledger")
+        }
+        #expect(card(provider(), checker: CreditChecker(lastRun: "invalid", stale: true))
+            .checkerLine == "⚠️ Daily balance check is overdue")
+    }
+
+    @Test func menuModesCarryCheckerToCardsAndAppendOnlyAccessibilityWarning() {
+        for mode in [CreditsDisplay.providers, .total] {
+            for flag in [nil, false, true] as [Bool?] {
+                for checker in [nil, CreditChecker(stale: false), CreditChecker(stale: true)] as [CreditChecker?] {
+                    let section = CreditsMenuPresentation(providers: [provider(anchorStale: flag)], display: mode,
+                                                          updatedAt: now, now: now, checker: checker, locale: locale, timeZone: utc)
+                    let row = section.rows[0]
+                    #expect(row.accessibilityLabel == row.detail + (flag == true || checker?.stale == true ? " ⚠️" : ""))
+                    #expect(row.card.checkerLine == (checker?.stale == true ? "⚠️ Daily balance check has never run" : nil))
+                    #expect(row.card.sourceLine == "Source: Envoy ledger")
+                    #expect(!row.card.sourceWarning)
+                    #expect(row.shortLabel == "Example" && row.amount == "$75.00")
+                    #expect(!row.detail.contains("⚠️"))
+                }
+            }
+        }
+        let manual = CreditRowPresentation(provider(spendSource: .manual), updatedAt: now, now: now,
+                                           checker: CreditChecker(stale: true), locale: locale, timeZone: utc)
+        #expect(manual.accessibilityLabel == manual.detail + " ⚠️")
+        #expect(manual.card.checkerLine == nil)
     }
 
 }

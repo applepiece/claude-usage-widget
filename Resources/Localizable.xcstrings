@@ -45,6 +45,23 @@
         }
       }
     },
+    "%lld d": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld d"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld วัน"
+          }
+        }
+      }
+    },
     "%lld days": {
       "extractionState": "manual",
       "localizations": {
@@ -63,6 +80,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "%lld days ago"
+          }
+        }
+      }
+    },
+    "%lld h": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld h"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld ชม."
           }
         }
       }
@@ -239,6 +273,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Added in Claude Usage"
+          }
+        }
+      }
+    },
+    "Admin cost report": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Admin cost report"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "รายงานค่าใช้จ่ายของผู้ดูแลระบบ"
           }
         }
       }
@@ -782,6 +833,23 @@
         }
       }
     },
+    "Envoy ledger": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Envoy ledger"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "บัญชีการใช้จ่าย Envoy"
+          }
+        }
+      }
+    },
     "Error": {
       "extractionState": "manual",
       "localizations": {
@@ -965,6 +1033,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Make sure the local usage server and Claude Code are installed."
+          }
+        }
+      }
+    },
+    "Manual": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manual"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ระบุเอง"
           }
         }
       }
@@ -1207,6 +1292,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "OpenAI"
+          }
+        }
+      }
+    },
+    "OpenAI costs": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenAI costs"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ค่าใช้จ่าย OpenAI"
           }
         }
       }
@@ -1783,6 +1885,40 @@
         }
       }
     },
+    "Source: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Source: %@"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ที่มา: %@"
+          }
+        }
+      }
+    },
+    "Source: Admin cost report": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Source: Admin cost report"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ที่มา: รายงานค่าใช้จ่ายของผู้ดูแลระบบ"
+          }
+        }
+      }
+    },
     "Source: OpenAI costs API": {
       "extractionState": "manual",
       "localizations": {
@@ -2252,6 +2388,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "–"
+          }
+        }
+      }
+    },
+    "⚠️ Daily balance check has never run": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⚠️ Daily balance check has never run"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⚠️ ตัวเช็กยอดรายวันยังไม่เคยรัน"
+          }
+        }
+      }
+    },
+    "⚠️ Daily balance check has not run for %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⚠️ Daily balance check has not run for %@"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⚠️ ตัวเช็กยอดรายวันไม่ได้รันมา %@"
+          }
+        }
+      }
+    },
+    "⚠️ Daily balance check is overdue": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⚠️ Daily balance check is overdue"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⚠️ ตัวเช็กยอดรายวันไม่ได้รันตามกำหนด"
           }
         }
       }

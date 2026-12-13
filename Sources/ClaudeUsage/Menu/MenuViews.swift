@@ -426,6 +426,9 @@ final class CreditCardView: NSView {
         var height: CGFloat = 10 + 28 + 10 + 4 + 8
         if !presentation.renewalLine.isEmpty { height += textHeight(presentation.renewalLine, width: width) + 4 }
         if let purchased = presentation.purchasedLine { height += textHeight(purchased, width: width) + 4 }
+        for line in [presentation.sourceLine, presentation.checkerLine].compactMap({ $0 }) {
+            height += textHeight(line, width: width) + 4
+        }
         height += 4 + textHeight(presentation.statusText, width: width - 20) + 10
         setFrameSize(NSSize(width: frame.width, height: ceil(height)))
         setAccessibilityLabel(presentation.accessibilityLabel)
@@ -457,6 +460,17 @@ final class CreditCardView: NSView {
             let height = textHeight(line, width: width)
             (line as NSString).draw(in: NSRect(x: x, y: y, width: width, height: height),
                                    withAttributes: [.font: Self.secondaryFont, .foregroundColor: NSColor.secondaryLabelColor])
+            y += height + 4
+        }
+        let freshnessLines: [(String?, Bool)] = [
+            (presentation.sourceLine, presentation.sourceWarning), (presentation.checkerLine, true),
+        ]
+        for (line, warning) in freshnessLines {
+            guard let line else { continue }
+            let height = textHeight(line, width: width)
+            (line as NSString).draw(in: NSRect(x: x, y: y, width: width, height: height),
+                                   withAttributes: [.font: Self.secondaryFont,
+                                                    .foregroundColor: warning ? NSColor.systemOrange : NSColor.secondaryLabelColor])
             y += height + 4
         }
         y += 4

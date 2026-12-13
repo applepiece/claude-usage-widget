@@ -122,6 +122,7 @@ extension AppDelegate: NSMenuDelegate {
         let display = trackingMenu === menu ? (currentStructure?.display ?? preferences.creditsDisplay) : preferences.creditsDisplay
         let presentation = CreditsMenuPresentation(providers: model.credits, display: display,
                                                   updatedAt: model.creditsUpdatedAt, now: now,
+                                                  checker: model.creditSnapshot.checker,
                                                   warnDays: preferences.creditsWarnDays)
         let amountColumnWidth = CreditMenuTitle.amountColumnWidth(presentation)
         if let header = currentHeader, currentStructure == presentation.structure {
@@ -197,7 +198,7 @@ extension AppDelegate: NSMenuDelegate {
         item.attributedTitle = CreditMenuTitle.make(provider, row: row, amountColumnWidth: amountColumnWidth)
         // No tooltip: this row opens a submenu card on hover, and a tooltip would cover it.
         item.toolTip = nil
-        item.setAccessibilityLabel(row.detail)
+        item.setAccessibilityLabel(row.accessibilityLabel)
         item.setAccessibilityHelp(provider.note)
         let submenu = item.submenu ?? NSMenu(title: row.shortLabel)
         if item.submenu == nil { item.submenu = submenu }
