@@ -64,7 +64,7 @@ struct ClaudeAppSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(profile == nil ? String(localized: "New Claude App") : String(localized: "Edit Claude App"))
-                .font(.title2.weight(.semibold))
+                .font(.body)
             HStack(alignment: .top, spacing: 20) {
                 VStack(alignment: .leading, spacing: 12) {
                     previewCard
@@ -78,9 +78,6 @@ struct ClaudeAppSheet: View {
             if working { progress }
             else {
                 HStack {
-                    if running {
-                        SettingsHelp(text: String(localized: "Quit this app to apply your changes."))
-                    }
                     Spacer()
                     Button(String(localized: "Cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
                     Button(running ? String(localized: "Quit and apply") : (profile == nil ? String(localized: "Create") : String(localized: "Save"))) {
@@ -123,17 +120,17 @@ struct ClaudeAppSheet: View {
                 ClaudeAppArtwork(image: model.icons["main"], size: 32)
                 ClaudeAppArtwork(image: preview, size: 32)
             }
-            .padding(8).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+            .padding(8)
             .accessibilityElement(children: .ignore).accessibilityLabel(String(localized: "Dock preview"))
         }
         .padding(.vertical, 24).frame(width: 180)
-        .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 16))
+
     }
 
     private var editor: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Text(String(localized: "Name")).font(.callout.weight(.medium))
+                Text(String(localized: "Name")).font(.callout)
                 TextField(String(localized: "Work, Personal, pho…"), text: $name).focused($nameFocused)
                     .accessibilityLabel(String(localized: "Name"))
                     .textFieldStyle(.roundedBorder)
@@ -179,7 +176,7 @@ struct ClaudeAppSheet: View {
                     Text(verbatim: model.paths.data(slug).path).lineLimit(1).truncationMode(.middle)
                         .help(model.paths.data(slug).path)
                     if signInExists { Text(String(localized: "Existing sign-in found")).lineLimit(1) }
-                }.font(.caption).foregroundStyle(.secondary).textSelection(.enabled).padding(.top, 6)
+                }.font(.footnote).foregroundStyle(.secondary).textSelection(.enabled).padding(.top, 6)
             }.font(.callout).foregroundStyle(.secondary)
 
         }
@@ -189,10 +186,10 @@ struct ClaudeAppSheet: View {
         LazyVGrid(columns: Array(repeating: GridItem(.fixed(30), spacing: 8), count: 8), alignment: .leading, spacing: 6) {
             ForEach(ClaudeAppPalette.glyphs) { item in
                 Button { glyph = item.name; focusedGlyph = item.name } label: {
-                    Text(verbatim: item.character).font(.custom("remixicon", size: 19))
+                    Image(nsImage: ClaudeAppIcon.chromeImage(item.character))
                         .frame(width: 30, height: 30)
-                        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 7))
-                        .overlay(RoundedRectangle(cornerRadius: 7).stroke(glyph == item.name ? Color.accentColor : .clear, lineWidth: 2))
+
+                        .overlay(Rectangle().stroke(glyph == item.name ? Color.accentColor : .clear, lineWidth: 2))
                 }.buttonStyle(.plain).focused($focusedGlyph, equals: item.name)
                     .accessibilityLabel(glyphLabel(item.name))
                     .accessibilityAddTraits(glyph == item.name ? .isSelected : []).help(glyphLabel(item.name))
@@ -221,8 +218,8 @@ struct ClaudeAppSheet: View {
                 ForEach(ClaudeAppInstallStep.allCases, id: \.rawValue) { step in
                     HStack(spacing: 5) {
                         if step == current { ProgressView().controlSize(.mini) }
-                        else if step.rawValue < current.rawValue { ClaudeAppGlyph(character: "\u{eb7b}") }
-                        Text(verbatim: step.title).font(.caption)
+                        else if step.rawValue < current.rawValue { Image(systemName: "checkmark").accessibilityHidden(true) }
+                        Text(verbatim: step.title).font(.footnote)
                     }.foregroundStyle(step.rawValue <= current.rawValue ? Color.primary : Color.secondary)
                 }
             }.accessibilityElement(children: .combine)

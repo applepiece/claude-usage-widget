@@ -10,12 +10,14 @@ enum AppURLs {
     static let sourceCode = literal("https://github.com/applepiece/claude-usage-widget")
     static let server = literal("http://127.0.0.1:8737")
     static let claudeSettings = literal("https://claude.ai/settings/usage")
+    static let geminiSettings = literal("https://aistudio.google.com/usage")
     static let codexSettings = literal("https://chatgpt.com/codex/settings/usage")
 }
 
 struct UsageClient: Sendable {
     struct Ping: Decodable, Sendable { let version: String? }
     enum CreditAnchorResult: Sendable { case success, failure(String) }
+    enum ManagementResult: Sendable { case success(CreditProvider?), failure(String) }
     enum ManagementRequest: Sendable {
         case addAccount(AccountDraft), removeAccount(String)
         case addCredit(CreditProviderDraft), archiveCredit(String), restoreCredit(String)
@@ -109,7 +111,7 @@ struct UsageClient: Sendable {
         }
     }
 
-    func post(_ change: ManagementRequest) async -> CreditAnchorResult {
+    func post(_ change: ManagementRequest) async -> ManagementResult {
         var request = URLRequest(url: AppURLs.server.appendingPathComponent("api/" + change.route))
         request.httpMethod = "POST"
         request.timeoutInterval = 100
@@ -119,7 +121,7 @@ struct UsageClient: Sendable {
             request.httpBody = try change.body()
             let (data, response) = try await session.data(for: request)
             let result = try? JSONDecoder().decode(AccountManagementResponse.self, from: data)
-            if (response as? HTTPURLResponse)?.statusCode == 200, result?.ok == true { return .success }
+            if (response as? HTTPURLResponse)?.statusCode == 200, result?.ok == true { return .success(result?.provider) }
             var message = result?.error ?? String(localized: "Could not save this change. Please try again.")
             if case let .addAccount(draft) = change { message = draft.redactingToken(in: message) }
             return .failure(message)

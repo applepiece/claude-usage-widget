@@ -97,6 +97,7 @@ public struct CreditProvider: Decodable, Sendable, Identifiable {
     public let estimatedSince: String?
     public let renews: CreditExpiry?
     public let removable: Bool?
+    public let ledgerAccount: String?
 
     public init(id: String, type: String? = nil, label: String, remaining: Double, granted: Double,
                 spentSinceAnchor: Double = 0, spendSource: CreditSpendSource = .ledger,
@@ -105,7 +106,7 @@ public struct CreditProvider: Decodable, Sendable, Identifiable {
                 org: String? = nil, account: String? = nil, anchorBalance: Double? = nil,
                 spentByTool: [String: Double]? = nil, estimated: Bool? = nil,
                 estimatedSince: String? = nil, renews: CreditExpiry? = nil, removable: Bool? = nil,
-                spendNote: String? = nil, anchorAgeHours: Double? = nil, anchorStale: Bool? = nil) {
+                spendNote: String? = nil, anchorAgeHours: Double? = nil, anchorStale: Bool? = nil, ledgerAccount: String? = nil) {
         self.id = id
         self.type = type
         self.label = label
@@ -130,11 +131,13 @@ public struct CreditProvider: Decodable, Sendable, Identifiable {
         self.estimated = estimated
         self.estimatedSince = estimatedSince
         self.renews = renews
+        self.ledgerAccount = ledgerAccount
         self.removable = removable
     }
 
     enum CodingKeys: String, CodingKey {
         case id, type, label, remaining, granted, console, note, extra, error, org, account, estimated, renews, removable
+        case ledgerAccount = "ledger_account"
         case estimatedSince = "estimated_since"
         case spentSinceAnchor = "spent_since_anchor"
         case spendSource = "spend_source"
@@ -184,7 +187,7 @@ public enum CreditSamples {
                            org: "user.sample-a · Example Org (fixture-org-a)", account: "sample-a",
                            anchorBalance: 200, spentByTool: ["claude_api_agent": 0.40, "claude_api": 0.08],
                            estimated: true, estimatedSince: iso.string(from: now.addingTimeInterval(-2 * 86400)),
-                           renews: CreditExpiry(date: iso.string(from: now.addingTimeInterval(30 * 86400)), amount: 200), removable: false),
+                           renews: CreditExpiry(date: iso.string(from: now.addingTimeInterval(30 * 86400)), amount: 200), removable: false, ledgerAccount: "anthropic"),
             CreditProvider(id: "anthropic_sample-b", type: "anthropic", label: "Claude API · sample-b", remaining: 24, granted: 200,
                            spentSinceAnchor: 176, spendSource: .ledgerPartial, anchorAt: anchor,
                            nextExpiry: CreditExpiry(date: expiry, amount: 24),
@@ -202,7 +205,7 @@ public enum CreditSamples {
             CreditProvider(id: "openai", type: "openai", label: "OpenAI API", remaining: 90.08, granted: 111,
                            spentSinceAnchor: 20.92, spendSource: .costsAPI, anchorAt: anchor,
                            nextExpiry: CreditExpiry(date: iso.string(from: now.addingTimeInterval(2 * 86400)), amount: 28.66),
-                           console: "https://platform.openai.com/settings/organization/billing/credit-grants", removable: true),
+                           console: "https://platform.openai.com/settings/organization/billing/credit-grants", removable: true, ledgerAccount: "widget:openai"),
         ]
     }
 }
@@ -664,7 +667,7 @@ public enum CreditFormatting {
         return "$" + (formatter.string(from: NSNumber(value: safe)) ?? "0")
     }
 
-    fileprivate static func shortDate(_ date: Date, locale: Locale, timeZone: TimeZone) -> String {
+    static func shortDate(_ date: Date, locale: Locale, timeZone: TimeZone) -> String {
         let formatter = DateFormatter()
         formatter.locale = locale
         formatter.timeZone = timeZone
@@ -672,7 +675,7 @@ public enum CreditFormatting {
         return formatter.string(from: date)
     }
 
-    fileprivate static func date(_ value: String) -> Date? {
+    static func date(_ value: String) -> Date? {
         if value.count == 10 {
             let formatter = DateFormatter()
             formatter.locale = Locale(identifier: "en_US_POSIX")

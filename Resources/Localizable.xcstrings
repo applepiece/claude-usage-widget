@@ -186,6 +186,12 @@
             "state": "translated",
             "value": "API credits"
           }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เครดิต API"
+          }
         }
       }
     },
@@ -197,6 +203,12 @@
             "state": "translated",
             "value": "About"
           }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เกี่ยวกับ"
+          }
         }
       }
     },
@@ -207,6 +219,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Accounts"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "บัญชี"
           }
         }
       }
@@ -241,6 +259,12 @@
             "state": "translated",
             "value": "Add Claude Subscription"
           }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เพิ่มบัญชีสมาชิก Claude"
+          }
         }
       }
     },
@@ -252,6 +276,12 @@
             "state": "translated",
             "value": "Add Codex Account"
           }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เพิ่มบัญชี Codex"
+          }
         }
       }
     },
@@ -262,6 +292,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Add Gemini Account"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เพิ่มบัญชี Gemini"
           }
         }
       }
@@ -302,6 +338,12 @@
             "state": "translated",
             "value": "All accounts"
           }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ทุกบัญชี"
+          }
         }
       }
     },
@@ -324,6 +366,12 @@
             "state": "translated",
             "value": "Anthropic"
           }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anthropic"
+          }
         }
       }
     },
@@ -334,6 +382,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Archive"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เก็บถาวร"
           }
         }
       }
@@ -368,6 +422,12 @@
             "state": "translated",
             "value": "Archive…"
           }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เก็บถาวร…"
+          }
         }
       }
     },
@@ -379,6 +439,12 @@
             "state": "translated",
             "value": "Automatic (%@)"
           }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "อัตโนมัติ (%@)"
+          }
         }
       }
     },
@@ -389,6 +455,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Available balance (USD)"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ยอดคงเหลือ (USD)"
           }
         }
       }
@@ -411,6 +483,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Billing console URL"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "URL หน้าการเรียกเก็บเงิน"
           }
         }
       }
@@ -484,6 +562,12 @@
             "state": "translated",
             "value": "Choose"
           }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เลือก"
+          }
         }
       }
     },
@@ -494,6 +578,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Choose a date after today."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เลือกวันที่หลังจากวันนี้"
           }
         }
       }
@@ -506,6 +596,12 @@
             "state": "translated",
             "value": "Choose account folder"
           }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เลือกโฟลเดอร์บัญชี"
+          }
         }
       }
     },
@@ -516,6 +612,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Choose an account folder."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เลือกโฟลเดอร์บัญชี"
           }
         }
       }
@@ -528,6 +630,12 @@
             "state": "translated",
             "value": "Choose the Codex home folder containing auth.json."
           }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เลือกโฟลเดอร์หลักของ Codex ที่มี auth.json"
+          }
         }
       }
     },
@@ -539,6 +647,12 @@
             "state": "translated",
             "value": "Choose the home folder with the .gemini/antigravity-cli sign-in."
           }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เลือกโฟลเดอร์หลักที่มีข้อมูลลงชื่อเข้าใช้ใน .gemini/antigravity-cli"
+          }
         }
       }
     },
@@ -549,6 +663,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Choose…"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เลือก…"
           }
         }
       }
@@ -568,6 +688,12 @@
       "extractionState": "manual",
       "localizations": {
         "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude Usage"
+          }
+        },
+        "th": {
           "stringUnit": {
             "state": "translated",
             "value": "Claude Usage"
@@ -623,6 +749,12 @@
       "extractionState": "manual",
       "localizations": {
         "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Codex…"
+          }
+        },
+        "th": {
           "stringUnit": {
             "state": "translated",
             "value": "Codex…"
@@ -715,6 +847,12 @@
             "state": "translated",
             "value": "Couldn't change the login item: %@"
           }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เปลี่ยนรายการเปิดเมื่อเข้าสู่ระบบไม่ได้: %@"
+          }
         }
       }
     },
@@ -758,6 +896,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Desktop widget"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "วิดเจ็ตบนเดสก์ท็อป"
           }
         }
       }
@@ -815,6 +959,12 @@
             "state": "translated",
             "value": "Enter a number from 0 to 100000."
           }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ป้อนตัวเลขตั้งแต่ 0 ถึง 100000"
+          }
         }
       }
     },
@@ -826,6 +976,12 @@
             "state": "translated",
             "value": "Enter a token that starts with sk-ant-oat01-."
           }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ป้อนโทเค็นที่ขึ้นต้นด้วย sk-ant-oat01-"
+          }
         }
       }
     },
@@ -836,6 +992,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Enter an HTTPS billing console URL."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ป้อน URL หน้าการเรียกเก็บเงินที่ใช้ HTTPS"
           }
         }
       }
@@ -876,6 +1038,12 @@
             "state": "translated",
             "value": "Error"
           }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ข้อผิดพลาด"
+          }
         }
       }
     },
@@ -909,6 +1077,12 @@
             "state": "translated",
             "value": "Expiry date"
           }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "วันหมดอายุ"
+          }
         }
       }
     },
@@ -919,6 +1093,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Folder"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "โฟลเดอร์"
           }
         }
       }
@@ -953,6 +1133,12 @@
             "state": "translated",
             "value": "Gemini…"
           }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gemini…"
+          }
         }
       }
     },
@@ -964,6 +1150,12 @@
             "state": "translated",
             "value": "General"
           }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ทั่วไป"
+          }
         }
       }
     },
@@ -974,6 +1166,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Grant expires"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เครดิตมีวันหมดอายุ"
           }
         }
       }
@@ -1019,6 +1217,12 @@
             "state": "translated",
             "value": "Keep icon in the menu bar"
           }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "คงไอคอนไว้ในแถบเมนู"
+          }
         }
       }
     },
@@ -1030,6 +1234,12 @@
             "state": "translated",
             "value": "Label"
           }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ชื่อบัญชี"
+          }
         }
       }
     },
@@ -1040,6 +1250,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Launch at login"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เปิดเมื่อเข้าสู่ระบบ"
           }
         }
       }
@@ -1091,6 +1307,12 @@
             "state": "translated",
             "value": "Menu Bar"
           }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "แถบเมนู"
+          }
         }
       }
     },
@@ -1102,6 +1324,12 @@
             "state": "translated",
             "value": "Menu bar preview"
           }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ตัวอย่างแถบเมนู"
+          }
         }
       }
     },
@@ -1112,6 +1340,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Monthly amount (USD)"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "จำนวนเงินรายเดือน (USD)"
           }
         }
       }
@@ -1135,6 +1369,12 @@
             "state": "translated",
             "value": "Most used"
           }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ใช้มากที่สุด"
+          }
         }
       }
     },
@@ -1145,6 +1385,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Needs an expiry date"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ต้องระบุวันหมดอายุ"
           }
         }
       }
@@ -1157,6 +1403,12 @@
             "state": "translated",
             "value": "No accounts"
           }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ไม่มีบัญชี"
+          }
         }
       }
     },
@@ -1168,6 +1420,12 @@
             "state": "translated",
             "value": "No folder chosen"
           }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ยังไม่ได้เลือกโฟลเดอร์"
+          }
         }
       }
     },
@@ -1178,6 +1436,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "None"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ไม่มี"
           }
         }
       }
@@ -1200,6 +1464,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Not signed in"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ยังไม่ได้ลงชื่อเข้าใช้"
           }
         }
       }
@@ -1256,6 +1526,12 @@
             "state": "translated",
             "value": "Open Billing Console"
           }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เปิดหน้าการเรียกเก็บเงิน"
+          }
         }
       }
     },
@@ -1289,6 +1565,12 @@
             "state": "translated",
             "value": "Open Login Items Settings…"
           }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เปิดการตั้งค่ารายการเข้าสู่ระบบ…"
+          }
         }
       }
     },
@@ -1307,6 +1589,12 @@
       "extractionState": "manual",
       "localizations": {
         "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenAI"
+          }
+        },
+        "th": {
           "stringUnit": {
             "state": "translated",
             "value": "OpenAI"
@@ -1338,6 +1626,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Organization (optional)"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "องค์กร (ไม่บังคับ)"
           }
         }
       }
@@ -1372,6 +1666,12 @@
             "state": "translated",
             "value": "Primary account"
           }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "บัญชีหลัก"
+          }
         }
       }
     },
@@ -1382,6 +1682,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Primary and secondary"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "บัญชีหลักและบัญชีรอง"
           }
         }
       }
@@ -1415,6 +1721,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Provider"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ผู้ให้บริการ"
           }
         }
       }
@@ -1505,6 +1817,12 @@
             "state": "translated",
             "value": "Renews monthly"
           }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ต่ออายุรายเดือน"
+          }
         }
       }
     },
@@ -1560,6 +1878,12 @@
             "state": "translated",
             "value": "Restore"
           }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "กู้คืน"
+          }
         }
       }
     },
@@ -1582,6 +1906,12 @@
             "state": "translated",
             "value": "Run claude setup-token in Terminal, then paste the token that starts with sk-ant-oat01-."
           }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เรียก claude setup-token ใน Terminal แล้ววางโทเค็นที่ขึ้นต้นด้วย sk-ant-oat01-"
+          }
         }
       }
     },
@@ -1592,6 +1922,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Same as %@"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เหมือนกับ %@"
           }
         }
       }
@@ -1649,6 +1985,12 @@
             "state": "translated",
             "value": "Secondary account"
           }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "บัญชีรอง"
+          }
         }
       }
     },
@@ -1659,6 +2001,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Session"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เซสชัน"
           }
         }
       }
@@ -1681,6 +2029,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Session and weekly"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เซสชันและรายสัปดาห์"
           }
         }
       }
@@ -1715,6 +2069,12 @@
             "state": "translated",
             "value": "Short Name…"
           }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ชื่อย่อ…"
+          }
         }
       }
     },
@@ -1737,6 +2097,12 @@
             "state": "translated",
             "value": "Short name for %@"
           }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ชื่อย่อของ %@"
+          }
         }
       }
     },
@@ -1747,6 +2113,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Short name suggestions for %@"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ชื่อย่อที่แนะนำสำหรับ %@"
           }
         }
       }
@@ -1798,6 +2170,12 @@
             "state": "translated",
             "value": "Show Claw'd on the desktop"
           }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "แสดง Claw'd บนเดสก์ท็อป"
+          }
         }
       }
     },
@@ -1831,6 +2209,12 @@
             "state": "translated",
             "value": "Show percentage"
           }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "แสดงเปอร์เซ็นต์"
+          }
         }
       }
     },
@@ -1853,6 +2237,12 @@
             "state": "translated",
             "value": "Sign In…"
           }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ลงชื่อเข้าใช้…"
+          }
         }
       }
     },
@@ -1874,6 +2264,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Sign Out…"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ลงชื่อออก…"
           }
         }
       }
@@ -1929,6 +2325,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Source code"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ซอร์สโค้ด"
           }
         }
       }
@@ -1997,6 +2399,12 @@
             "state": "translated",
             "value": "Stale"
           }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ข้อมูลเก่า"
+          }
         }
       }
     },
@@ -2019,6 +2427,12 @@
             "state": "translated",
             "value": "Switch Account…"
           }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "สลับบัญชี…"
+          }
         }
       }
     },
@@ -2040,6 +2454,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "This Mac's Claude Code login"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "การลงชื่อเข้าใช้ Claude Code บน Mac เครื่องนี้"
           }
         }
       }
@@ -2096,6 +2516,12 @@
             "state": "translated",
             "value": "Token"
           }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "โทเค็น"
+          }
         }
       }
     },
@@ -2139,6 +2565,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Update Balance…"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "อัปเดตยอดคงเหลือ…"
           }
         }
       }
@@ -2217,6 +2649,12 @@
             "state": "translated",
             "value": "Use 1–24 letters, numbers, spaces, periods, underscores or hyphens."
           }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ใช้ตัวอักษร ตัวเลข ช่องว่าง จุด ขีดล่าง หรือขีดกลาง 1–24 ตัว"
+          }
         }
       }
     },
@@ -2227,6 +2665,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Value"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ค่า"
           }
         }
       }
@@ -2239,6 +2683,12 @@
             "state": "translated",
             "value": "Version %@ (%@)"
           }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เวอร์ชัน %@ (%@)"
+          }
         }
       }
     },
@@ -2249,6 +2699,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Weekly"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "รายสัปดาห์"
           }
         }
       }
@@ -2304,6 +2760,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "When off, the icon appears only while the widget is tucked away."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เมื่อปิด ไอคอนจะแสดงเฉพาะเมื่อเก็บวิดเจ็ตไว้ในแถบเมนู"
           }
         }
       }
@@ -5462,6 +5924,1247 @@
           "stringUnit": {
             "state": "translated",
             "value": "ช่วยเหลือ"
+          }
+        }
+      }
+    },
+    "Startup": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Startup"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "การเริ่มต้น"
+          }
+        }
+      }
+    },
+    "Click Claw'd's legs to tuck the widget into the menu bar.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Click Claw'd's legs to tuck the widget into the menu bar."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "คลิกขาของ Claw'd เพื่อเก็บวิดเจ็ตไว้ในแถบเมนู"
+          }
+        }
+      }
+    },
+    "Preview": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preview"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ตัวอย่าง"
+          }
+        }
+      }
+    },
+    "Status item": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Status item"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "รายการบนแถบเมนู"
+          }
+        }
+      }
+    },
+    "Bars (%lld of 3)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bars (%lld of 3)"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "แถบ (%lld จาก 3)"
+          }
+        }
+      }
+    },
+    "Move Up": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move Up"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เลื่อนขึ้น"
+          }
+        }
+      }
+    },
+    "Move Down": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move Down"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เลื่อนลง"
+          }
+        }
+      }
+    },
+    "Remove Bar?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove Bar?"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "นำแถบออกหรือไม่?"
+          }
+        }
+      }
+    },
+    "This bar is removed from the widget and menu; you can add it again with Add.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This bar is removed from the widget and menu; you can add it again with Add."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "แถบนี้จะถูกนำออกจากวิดเจ็ตและเมนู คุณเพิ่มกลับได้ด้วยปุ่มเพิ่ม"
+          }
+        }
+      }
+    },
+    "Display": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Display"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "การแสดงผล"
+          }
+        }
+      }
+    },
+    "Each provider": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Each provider"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "แยกตามผู้ให้บริการ"
+          }
+        }
+      }
+    },
+    "Total only": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Total only"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เฉพาะยอดรวม"
+          }
+        }
+      }
+    },
+    "Off": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Off"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ปิด"
+          }
+        }
+      }
+    },
+    "Warn before expiry": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Warn before expiry"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เตือนก่อนหมดอายุ"
+          }
+        }
+      }
+    },
+    "3 days": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "3 days"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "3 วัน"
+          }
+        }
+      }
+    },
+    "7 days": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "7 days"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "7 วัน"
+          }
+        }
+      }
+    },
+    "14 days": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "14 days"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "14 วัน"
+          }
+        }
+      }
+    },
+    "Menu bar shows": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Menu bar shows"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "บัญชีที่แสดงในแถบเมนู"
+          }
+        }
+      }
+    },
+    "Usage accounts": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usage accounts"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "บัญชีการใช้งาน"
+          }
+        }
+      }
+    },
+    "API credit accounts": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "API credit accounts"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "บัญชีเครดิต API"
+          }
+        }
+      }
+    },
+    "Actions": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Actions"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "การทำงาน"
+          }
+        }
+      }
+    },
+    "Add": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เพิ่ม"
+          }
+        }
+      }
+    },
+    "Claude…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude…"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude…"
+          }
+        }
+      }
+    },
+    "Hidden and archived (%lld)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hidden and archived (%lld)"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ซ่อนและเก็บถาวร (%lld)"
+          }
+        }
+      }
+    },
+    "Remove Account?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove Account?"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "นำบัญชีออกหรือไม่?"
+          }
+        }
+      }
+    },
+    "Hide Account?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide Account?"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ซ่อนบัญชีหรือไม่?"
+          }
+        }
+      }
+    },
+    "Hide": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ซ่อน"
+          }
+        }
+      }
+    },
+    "Hide…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide…"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ซ่อน…"
+          }
+        }
+      }
+    },
+    "%@ is managed by envoy and will only be hidden on this Mac. You can restore it from Hidden and Archived.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is managed by envoy and will only be hidden on this Mac. You can restore it from Hidden and Archived."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ จัดการโดย envoy และจะซ่อนเฉพาะบน Mac เครื่องนี้ คุณกู้คืนได้จากซ่อนและเก็บถาวร"
+          }
+        }
+      }
+    },
+    "%@ will be archived on all Macs. You can restore it from Hidden and Archived.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ will be archived on all Macs. You can restore it from Hidden and Archived."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ จะถูกเก็บถาวรบน Mac ทุกเครื่อง คุณกู้คืนได้จากซ่อนและเก็บถาวร"
+          }
+        }
+      }
+    },
+    "%@ will only be hidden on this Mac; the Claude Code login stays signed in. You can restore it from Hidden and Archived.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ will only be hidden on this Mac; the Claude Code login stays signed in. You can restore it from Hidden and Archived."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ จะซ่อนเฉพาะบน Mac เครื่องนี้ โดย Claude Code ยังคงลงชื่อเข้าใช้ คุณกู้คืนได้จากซ่อนและเก็บถาวร"
+          }
+        }
+      }
+    },
+    "%@ will be removed on this Mac and its token moved to removed/. Add it again to restore it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ will be removed on this Mac and its token moved to removed/. Add it again to restore it."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ จะถูกนำออกบน Mac เครื่องนี้ และย้ายโทเค็นไปยัง removed/ เพิ่มบัญชีอีกครั้งเพื่อกู้คืน"
+          }
+        }
+      }
+    },
+    "%@ will be removed on this Mac; its sign-in folder stays. Add that folder again to restore it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ will be removed on this Mac; its sign-in folder stays. Add that folder again to restore it."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ จะถูกนำออกบน Mac เครื่องนี้ โดยเก็บโฟลเดอร์ลงชื่อเข้าใช้ไว้ เพิ่มโฟลเดอร์นั้นอีกครั้งเพื่อกู้คืน"
+          }
+        }
+      }
+    },
+    "Archive API Credit Account?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archive API Credit Account?"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เก็บบัญชีเครดิต API ถาวรหรือไม่?"
+          }
+        }
+      }
+    },
+    "Hide API Credit Account?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide API Credit Account?"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ซ่อนบัญชีเครดิต API หรือไม่?"
+          }
+        }
+      }
+    },
+    "Open Usage Page": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Usage Page"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เปิดหน้าการใช้งาน"
+          }
+        }
+      }
+    },
+    "Suggestions": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suggestions"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "คำแนะนำ"
+          }
+        }
+      }
+    },
+    "Auto": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "อัตโนมัติ"
+          }
+        }
+      }
+    },
+    "Renews %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Renews %@"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ต่ออายุ %@"
+          }
+        }
+      }
+    },
+    "Set Admin Key…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set Admin Key…"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ตั้งค่าคีย์ผู้ดูแล…"
+          }
+        }
+      }
+    },
+    "Remove Admin Key…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove Admin Key…"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "นำคีย์ผู้ดูแลออก…"
+          }
+        }
+      }
+    },
+    "Remove Admin API Key?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove Admin API Key?"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "นำคีย์ API ผู้ดูแลออกหรือไม่?"
+          }
+        }
+      }
+    },
+    "Automatic balance updates stop on this Mac. The key moves to the local removed folder; you can set it again with Set Admin Key.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatic balance updates stop on this Mac. The key moves to the local removed folder; you can set it again with Set Admin Key."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "การอัปเดตยอดอัตโนมัติจะหยุดบน Mac เครื่องนี้ คีย์จะย้ายไปยังโฟลเดอร์ removed ในเครื่อง คุณตั้งค่าใหม่ได้ด้วยตั้งค่าคีย์ผู้ดูแล"
+          }
+        }
+      }
+    },
+    "Set Admin API Key": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set Admin API Key"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ตั้งค่าคีย์ API ผู้ดูแล"
+          }
+        }
+      }
+    },
+    "Admin API key": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Admin API key"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "คีย์ API ผู้ดูแล"
+          }
+        }
+      }
+    },
+    "Admin API key (optional)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Admin API key (optional)"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "คีย์ API ผู้ดูแล (ไม่บังคับ)"
+          }
+        }
+      }
+    },
+    "Lets the app read the balance by itself. Not available for Team plans.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lets the app read the balance by itself. Not available for Team plans."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ให้แอปอ่านยอดคงเหลือได้เอง ใช้ไม่ได้กับแผน Team"
+          }
+        }
+      }
+    },
+    "Set Key": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set Key"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ตั้งค่าคีย์"
+          }
+        }
+      }
+    },
+    "Add API Credit Account": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add API Credit Account"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เพิ่มบัญชีเครดิต API"
+          }
+        }
+      }
+    },
+    "The account was added, but its details could not be read. Set the key from its Actions menu.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The account was added, but its details could not be read. Set the key from its Actions menu."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เพิ่มบัญชีแล้ว แต่อ่านรายละเอียดไม่ได้ ตั้งค่าคีย์จากเมนูการทำงานของบัญชี"
+          }
+        }
+      }
+    },
+    "The account was added. The key was not saved; try Set Key again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The account was added. The key was not saved; try Set Key again."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เพิ่มบัญชีแล้ว แต่ยังไม่ได้บันทึกคีย์ โปรดลองตั้งค่าคีย์อีกครั้ง"
+          }
+        }
+      }
+    },
+    "This account has no valid Admin API key location.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This account has no valid Admin API key location."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "บัญชีนี้ไม่มีตำแหน่งจัดเก็บคีย์ API ผู้ดูแลที่ถูกต้อง"
+          }
+        }
+      }
+    },
+    "Enter an Admin API key without spaces or line breaks.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter an Admin API key without spaces or line breaks."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ป้อนคีย์ API ผู้ดูแลที่ไม่มีช่องว่างหรือการขึ้นบรรทัดใหม่"
+          }
+        }
+      }
+    },
+    "Could not save the Admin API key. Check the local folder permissions.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not save the Admin API key. Check the local folder permissions."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "บันทึกคีย์ API ผู้ดูแลไม่ได้ โปรดตรวจสอบสิทธิ์ของโฟลเดอร์ในเครื่อง"
+          }
+        }
+      }
+    },
+    "Signed out": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Signed out"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ลงชื่อออกแล้ว"
+          }
+        }
+      }
+    },
+    "Apps": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apps"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "แอป"
+          }
+        }
+      }
+    },
+    "Menu bar": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Menu bar"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "แถบเมนู"
+          }
+        }
+      }
+    },
+    "New App…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New App…"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "สร้างแอป…"
+          }
+        }
+      }
+    },
+    "Keep Claude Usage running to reopen each app with its own sign-in folder.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep Claude Usage running to reopen each app with its own sign-in folder."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เปิด Claude Usage ไว้เพื่อเปิดแต่ละแอปด้วยโฟลเดอร์ลงชื่อเข้าใช้ของแอปนั้น"
+          }
+        }
+      }
+    },
+    "Old app copies move to Trash; sign-in folders stay. You can restore the copies from Trash.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Old app copies move to Trash; sign-in folders stay. You can restore the copies from Trash."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "สำเนาแอปเก่าจะย้ายไปยังถังขยะ โดยเก็บโฟลเดอร์ลงชื่อเข้าใช้ไว้ คุณกู้คืนสำเนาได้จากถังขยะ"
+          }
+        }
+      }
+    },
+    "Add the same profile again to restore it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add the same profile again to restore it."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เพิ่มโปรไฟล์เดิมอีกครั้งเพื่อกู้คืน"
+          }
+        }
+      }
+    },
+    "Old launcher": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Old launcher"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ตัวเปิดแอปเก่า"
+          }
+        }
+      }
+    },
+    "Needs permissions": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Needs permissions"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ต้องอนุญาตสิทธิ์"
+          }
+        }
+      }
+    },
+    "Update ready": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update ready"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "พร้อมอัปเดต"
+          }
+        }
+      }
+    },
+    "Reads usage limits from Anthropic, OpenAI and Google. Sends nothing anywhere else.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reads usage limits from Anthropic, OpenAI and Google. Sends nothing anywhere else."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "อ่านขีดจำกัดการใช้งานจาก Anthropic, OpenAI และ Google ไม่ส่งข้อมูลไปที่อื่น"
+          }
+        }
+      }
+    },
+    "Layout": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Layout"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เค้าโครง"
+          }
+        }
+      }
+    },
+    "…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "…"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "…"
+          }
+        }
+      }
+    },
+    "Enter a monthly amount greater than 0 and at most 100000.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a monthly amount greater than 0 and at most 100000."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ป้อนจำนวนเงินรายเดือนที่มากกว่า 0 และไม่เกิน 100000"
+          }
+        }
+      }
+    },
+    "Show Details": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Details"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "แสดงรายละเอียด"
+          }
+        }
+      }
+    },
+    "Hidden accounts (%lld)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hidden accounts (%lld)"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "บัญชีที่ซ่อน (%lld)"
+          }
+        }
+      }
+    },
+    "%@ is managed by envoy and will only be hidden on this Mac. You can restore it from Hidden accounts.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is managed by envoy and will only be hidden on this Mac. You can restore it from Hidden accounts."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ จัดการโดย envoy และจะซ่อนเฉพาะบน Mac เครื่องนี้ คุณกู้คืนได้จากบัญชีที่ซ่อน"
+          }
+        }
+      }
+    },
+    "%@ will only be hidden on this Mac; the Claude Code login stays signed in. You can restore it from Hidden accounts.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ will only be hidden on this Mac; the Claude Code login stays signed in. You can restore it from Hidden accounts."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ จะซ่อนเฉพาะบน Mac เครื่องนี้ โดย Claude Code ยังคงลงชื่อเข้าใช้ คุณกู้คืนได้จากบัญชีที่ซ่อน"
+          }
+        }
+      }
+    },
+    "Expires": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expires"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "หมดอายุ"
           }
         }
       }

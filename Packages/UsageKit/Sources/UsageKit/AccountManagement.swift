@@ -96,8 +96,8 @@ public struct CreditProviderDraft: Sendable {
         if renewsMonthly && expires == nil {
             errors[.renewsMonthly] = String(localized: "Needs an expiry date")
         }
-        if renewsMonthly && Self.amount(monthlyAmount) == nil {
-            errors[.monthlyAmount] = String(localized: "Enter a number from 0 to 100000.")
+        if renewsMonthly && (Self.amount(monthlyAmount) ?? 0) <= 0 {
+            errors[.monthlyAmount] = String(localized: "Enter a monthly amount greater than 0 and at most 100000.")
         }
         return errors
     }
@@ -145,13 +145,15 @@ public struct AccountManagementResponse: Decodable, Sendable {
     public let ok: Bool
     public let error: String?
     public let moved: String?
+    public let provider: CreditProvider?
 
-    private enum CodingKeys: String, CodingKey { case ok, error, moved }
+    private enum CodingKeys: String, CodingKey { case ok, error, moved, provider }
 
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         ok = try values.decode(Bool.self, forKey: .ok)
         error = try? values.decodeIfPresent(String.self, forKey: .error)
+        provider = try values.decodeIfPresent(CreditProvider.self, forKey: .provider)
         moved = try? values.decodeIfPresent(String.self, forKey: .moved)
     }
 }

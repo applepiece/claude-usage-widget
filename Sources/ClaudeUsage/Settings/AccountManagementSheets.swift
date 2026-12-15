@@ -11,7 +11,7 @@ enum AccountSheet: String, Identifiable {
         case .claude: String(localized: "Add Claude Subscription")
         case .codex: String(localized: "Add Codex Account")
         case .gemini: String(localized: "Add Gemini Account")
-        case .credit: String(localized: "Add API Credit Provider")
+        case .credit: String(localized: "Add API Credit Account")
         }
     }
 
@@ -33,6 +33,9 @@ struct AccountManagementSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var account: AccountDraft
     @State private var credit: CreditProviderDraft
+    @State private var adminKey = ""
+    @State private var creationCompleted = false
+    @State private var createdProvider: CreditProvider?
     @State private var saving = false
     @State private var serverError: String?
     @FocusState private var labelFocused: Bool
@@ -49,6 +52,9 @@ struct AccountManagementSheet: View {
             credit.label = "personal"
             credit.org = "org-example"
             credit.balance = "125.00"
+            credit.expires = CreditProviderDraft.defaultExpiry()
+            credit.renewsMonthly = true
+            credit.monthlyAmount = "200.00"
         }
         _account = State(initialValue: account)
         _credit = State(initialValue: credit)
@@ -57,30 +63,40 @@ struct AccountManagementSheet: View {
     private var errors: [DraftField: String] { kind == .credit ? credit.validate() : account.validate() }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text(verbatim: kind.title).font(.title2).fontWeight(.semibold)
-            Form {
-                if kind == .credit { creditFields }
-                else { accountFields }
+        VStack(alignment: .leading, spacing: kind == .credit ? 0 : 12) {
+            Text(verbatim: kind.title).font(.body)
+                .padding(.horizontal, kind == .credit ? 20 : 0)
+                .padding(.top, kind == .credit ? 16 : 0)
+            if kind == .credit {
+                SettingsForm { creditFields }
+                    .textFieldStyle(.roundedBorder)
+                    .multilineTextAlignment(.leading)
+                    .toggleStyle(.checkbox)
+                    .disabled(saving)
+            } else {
+                Form { accountFields }
+                    .formStyle(.columns)
+                    .textFieldStyle(.roundedBorder)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .disabled(saving || creationCompleted)
             }
-            .formStyle(.columns)
-            .textFieldStyle(.roundedBorder)
-            .multilineTextAlignment(.leading)
-            .fixedSize(horizontal: false, vertical: true)
-            .disabled(saving)
             if let serverError {
                 SettingsError(message: serverError)
+                    .padding(.horizontal, kind == .credit ? 20 : 0)
             }
             HStack {
                 if saving { ProgressView().controlSize(.small).accessibilityLabel(Text("Saving…")) }
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).disabled(saving)
-                Button("Save", action: save).keyboardShortcut(.defaultAction)
+                Button("Cancel") { adminKey = ""; dismiss() }.keyboardShortcut(.cancelAction).disabled(saving)
+                Button(!creationCompleted ? String(localized: "Add") : createdProvider != nil ? String(localized: "Set Key") : String(localized: "Done"), action: save).keyboardShortcut(.defaultAction)
                     .disabled(saving || !errors.isEmpty)
             }
+            .padding(.horizontal, kind == .credit ? 20 : 0)
+            .padding(.bottom, kind == .credit ? 16 : 0)
         }
-        .padding(20)
-        .frame(width: 460)
+        .padding(kind == .credit ? 0 : 20)
+        .frame(width: kind == .credit ? 520 : 460)
         .interactiveDismissDisabled(saving)
         .onAppear { labelFocused = true }
     }
@@ -96,8 +112,6 @@ struct AccountManagementSheet: View {
                     SecureField("Token", text: $account.token)
                     validation(.token, show: !account.token.isEmpty)
                 }
-                Text("Run claude setup-token in Terminal, then paste the token that starts with sk-ant-oat01-.")
-                    .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
             } else {
                 VStack(alignment: .leading, spacing: 4) {
                     LabeledContent("Folder") {
@@ -111,69 +125,87 @@ struct AccountManagementSheet: View {
                     }
                     validation(.home, show: true)
                 }
-                Text(kind == .codex
-                     ? String(localized: "Choose the Codex home folder containing auth.json.")
-                     : String(localized: "Choose the home folder with the .gemini/antigravity-cli sign-in."))
-                    .font(.caption).foregroundStyle(.secondary)
             }
+        } footer: {
+            Text(kind == .claude
+                 ? String(localized: "Run claude setup-token in Terminal, then paste the token that starts with sk-ant-oat01-.")
+                 : kind == .codex ? String(localized: "Choose the Codex home folder containing auth.json.")
+                 : String(localized: "Choose the home folder with the .gemini/antigravity-cli sign-in."))
         }
     }
 
     @ViewBuilder private var creditFields: some View {
         Section {
-            Picker("Provider", selection: $credit.type) {
-                Text("OpenAI").tag(CreditProviderType.openai)
-                Text("Anthropic").tag(CreditProviderType.anthropic)
-            }
-            .onChange(of: credit.type) { _, type in credit.consoleURL = type.consoleURL }
-            VStack(alignment: .leading, spacing: 4) {
-                TextField("Label", text: $credit.label).focused($labelFocused)
+            VStack(spacing: 2) {
+                SettingsControl(title: "Provider", controlWidth: 240) {
+                    Picker("Provider", selection: $credit.type) {
+                        Text("OpenAI").tag(CreditProviderType.openai)
+                        Text("Anthropic").tag(CreditProviderType.anthropic)
+                    }.labelsHidden()
+                        .onChange(of: credit.type) { _, type in credit.consoleURL = type.consoleURL }
+                }
+                SettingsControl(title: "Label", controlWidth: 240) {
+                    TextField("Label", text: $credit.label).labelsHidden().focused($labelFocused)
+                }
                 validation(.label, show: !credit.label.isEmpty)
-            }
-            TextField("Organization (optional)", text: $credit.org)
-            VStack(alignment: .leading, spacing: 4) {
-                LabeledContent("Billing console URL") {
-                    MiddleTruncatingTextField(text: $credit.consoleURL, title: String(localized: "Billing console URL"))
+                SettingsControl(title: "Organization (optional)", controlWidth: 240) {
+                    TextField("Organization (optional)", text: $credit.org).labelsHidden()
                 }
-                validation(.consoleURL, show: true)
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                TextField("Available balance (USD)", text: $credit.balance)
+            }.disabled(creationCompleted)
+        }
+        Section {
+            VStack(spacing: 2) {
+                SettingsControl(title: "Available balance (USD)", controlWidth: 240) {
+                    TextField("Available balance (USD)", text: $credit.balance).labelsHidden()
+                }
                 validation(.balance, show: !credit.balance.isEmpty)
-            }
-            HStack {
-                Toggle("Grant expires", isOn: Binding(get: { credit.expires != nil }, set: {
-                    credit.expires = $0 ? CreditProviderDraft.defaultExpiry() : nil
-                    if !$0 { credit.renewsMonthly = false }
-                }))
-                Spacer()
-                if credit.expires != nil {
-                    DatePicker("Expiry date", selection: Binding(get: { credit.expires ?? CreditProviderDraft.defaultExpiry() }, set: {
-                        credit.expires = $0
-                    }), in: CreditProviderDraft.minimumExpiry()..., displayedComponents: .date)
-                    .labelsHidden().environment(\.timeZone, CreditProviderDraft.expiryTimeZone)
+                SettingsControl(title: "Expires", controlWidth: 240) {
+                    HStack(spacing: 8) {
+                        Toggle("Expires", isOn: Binding(get: { credit.expires != nil }, set: {
+                            credit.expires = $0 ? CreditProviderDraft.defaultExpiry() : nil
+                            if !$0 { credit.renewsMonthly = false }
+                        })).labelsHidden().fixedSize()
+                        if credit.expires != nil {
+                            DatePicker("Expiry date", selection: Binding(get: { credit.expires ?? CreditProviderDraft.defaultExpiry() }, set: {
+                                credit.expires = $0
+                            }), in: CreditProviderDraft.minimumExpiry()..., displayedComponents: .date)
+                                .datePickerStyle(.field).labelsHidden().fixedSize()
+                                .environment(\.timeZone, CreditProviderDraft.expiryTimeZone)
+                        }
+                        Spacer(minLength: 0)
+                    }
                 }
-            }
-            validation(.expires, show: true)
-            HStack {
-                Toggle("Renews monthly", isOn: $credit.renewsMonthly).disabled(credit.expires == nil)
-                Spacer()
+                validation(.expires, show: true)
+                SettingsControl(title: "Renews monthly", controlWidth: 240) {
+                    Toggle("Renews monthly", isOn: $credit.renewsMonthly).labelsHidden()
+                        .frame(maxWidth: .infinity, alignment: .leading).disabled(credit.expires == nil)
+                }
                 if credit.renewsMonthly {
-                    TextField("Monthly amount (USD)", text: $credit.monthlyAmount)
-                        .frame(width: 180).accessibilityLabel(Text("Monthly amount (USD)"))
-                } else if credit.expires == nil {
-                    Text("Needs an expiry date").font(.caption).foregroundStyle(.secondary)
+                    SettingsControl(title: "Monthly amount (USD)", controlWidth: 240) {
+                        TextField("Monthly amount (USD)", text: $credit.monthlyAmount).labelsHidden()
+                    }
+                    validation(.monthlyAmount, show: true)
+                }
+            }.disabled(creationCompleted)
+        }
+        Section {
+            VStack(spacing: 2) {
+                SettingsControl(title: "Billing console URL", controlWidth: 240) {
+                    MiddleTruncatingTextField(text: $credit.consoleURL, title: String(localized: "Billing console URL"))
+                }.disabled(creationCompleted)
+                validation(.consoleURL, show: true)
+                SettingsControl(title: "Admin API key (optional)", controlWidth: 240) {
+                    SecureField("Admin API key (optional)", text: $adminKey).labelsHidden()
                 }
             }
-            validation(.monthlyAmount, show: credit.renewsMonthly)
         } footer: {
-            Text("Shared by all Macs")
+            Text("Lets the app read the balance by itself. Not available for Team plans.")
         }
     }
 
     @ViewBuilder private func validation(_ field: DraftField, show: Bool) -> some View {
         if show, let message = errors[field] {
-            Text(verbatim: message).font(.caption).foregroundStyle(.red)
+            Text(verbatim: message).font(.footnote).foregroundStyle(.red)
                 .lineLimit(1).help(message)
         }
     }
@@ -194,13 +226,29 @@ struct AccountManagementSheet: View {
 
     private func save() {
         guard !saving, errors.isEmpty else { return }
+        if creationCompleted && createdProvider == nil { adminKey = ""; dismiss(); return }
         saving = true
         serverError = nil
-        let request: UsageClient.ManagementRequest = kind == .credit ? .addCredit(credit) : .addAccount(account)
         Task {
-            serverError = await model.save(request)
+            if kind == .credit {
+                if !creationCompleted {
+                    switch await model.createCredit(credit) {
+                    case let .success(provider):
+                        creationCompleted = true
+                        createdProvider = provider
+                        if provider == nil { serverError = String(localized: "The account was added, but its details could not be read. Set the key from its Actions menu.") }
+                    case let .failure(message): serverError = message
+                    }
+                }
+                if let provider = createdProvider, !adminKey.isEmpty {
+                    do { try model.setAdminKey(adminKey, for: provider) }
+                    catch { serverError = String(localized: "The account was added. The key was not saved; try Set Key again.") }
+                }
+            } else {
+                serverError = await model.save(.addAccount(account))
+            }
             saving = false
-            if serverError == nil { dismiss() }
+            if serverError == nil { adminKey = ""; dismiss() }
         }
     }
 }

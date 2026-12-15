@@ -20,12 +20,12 @@ struct ClaudeAppPermissionsSheet: View {
                 ClaudeAppDragTile(bundle: model.paths.bundle(profile), name: appName,
                                   icon: icon ?? model.icons[profile.id], isQA: model.isQA)
                     .frame(width: 80, height: 80)
-                    .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 14))
+
                 VStack(alignment: .leading, spacing: 6) {
                     Text(String(localized: "Let Claude (\(profile.name)) use your Mac"))
-                        .font(.headline).lineLimit(2).help(appName)
+                        .font(.body).lineLimit(2).help(appName)
                     Text(String(localized: "Drag the icon into the list, or click + and choose it."))
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.footnote).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -33,8 +33,8 @@ struct ClaudeAppPermissionsSheet: View {
                 ForEach(ClaudeAppPrivacyPane.allCases) { pane in
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(verbatim: pane.title).font(.callout.weight(.medium))
-                            Text(verbatim: pane.explanation).font(.caption).foregroundStyle(.secondary)
+                            Text(verbatim: pane.title).font(.callout)
+                            Text(verbatim: pane.explanation).font(.footnote).foregroundStyle(.secondary)
                         }.lineLimit(1).help(pane.title + " · " + pane.explanation)
                         Spacer(minLength: 0)
                         Button(String(localized: "Open Settings")) {
@@ -53,7 +53,7 @@ struct ClaudeAppPermissionsSheet: View {
             }
             if row?.signingMode == "adhoc" {
                 Text(String(localized: "This Mac has no signing certificate, so you will need to add it again after Claude updates."))
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             if let error = error ?? model.error { SettingsError(message: error) }
             Divider()

@@ -70,10 +70,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             accounts = qa.accounts()
             accountsLoaded = true
-            if ["settings-accounts", "add-account-claude", "add-credit", "account-shortname"].contains(qa.open ?? "") {
+            if ["settings-accounts", "settings-accounts-hidden", "api-credit-remove-alert", "add-api-credit", "add-account-claude", "add-account-codex", "add-account-gemini", "add-credit", "account-shortname"].contains(qa.open ?? "") {
                 if preferences.defaults.object(forKey: "hiddenAccountIDs") == nil {
                     preferences.defaults.set(["gemini-personal"], forKey: "hiddenAccountIDs")
                 }
+                if qa.open == "settings-accounts-hidden" { preferences.defaults.set(["anthropic"], forKey: "hiddenCreditIDs") }
                 let providers = [CreditSamples.providers()[0], CreditSamples.providers()[3]]
                 model.creditSnapshot = CreditSnapshot(providers: providers, updatedAt: Date(), archived: [
                     ArchivedCreditProvider(id: "archived-work", label: "work", archivedAt: "2026-12-01T00:00:00Z"),
@@ -98,15 +99,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self, self.qa.enabled, self.qa.open == "account-shortname" else { return }
             self.qaWindow = window
         }
+        model.updateBalanceAction = { [weak self] provider in self?.showCreditBalanceUpdate(provider) }
         model.managementAction = { [weak self] change in
-            guard let self else { return String(localized: "Could not reach the local usage server. Please try again.") }
+            guard let self else { return .failure(String(localized: "Could not reach the local usage server. Please try again.")) }
             switch await self.client.post(change) {
-            case .success:
+            case let .success(provider):
                 self.refreshCredits(force: true)
                 if self.refreshing { self.refreshPending = true }
                 else { self.refresh() }
-                return nil
-            case let .failure(message): return message
+                return .success(provider)
+            case let .failure(message): return .failure(message)
             }
         }
         installApplicationMenu()

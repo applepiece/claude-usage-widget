@@ -5,46 +5,71 @@ enum SettingsGeometry {
     static let width: CGFloat = 640
 }
 
-/// Intrinsic content, including its insets, is measured once by the window host.
-/// These cards retain the grouped Settings appearance without a scrolling Form.
-struct SettingsPage<Content: View>: View {
-    var spacing: CGFloat = 16
+/// Let the grouped form report its full content height, including native margins
+/// and footers. The window measures this before applying the screen's height limit.
+struct SettingsForm<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: spacing) { content }
-            .padding(20)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(nsColor: .windowBackgroundColor))
+        Form { content }
+            .formStyle(.grouped)
+            .scrollDisabled(true)
+            .controlSize(.small)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 
-struct SettingsGroup<Content: View>: View {
-    @ViewBuilder var content: Content
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) { content }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(.separator.opacity(0.4)))
+extension View {
+    func settingsList(count: Int, limit: Int, rowHeight: CGFloat, additionalHeight: CGFloat = 0) -> some View {
+        self.environment(\.defaultMinListRowHeight, rowHeight)
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .scrollDisabled(count <= limit)
+            .frame(height: CGFloat(max(1, min(count, limit))) * (rowHeight + 2) + 4 + additionalHeight)
     }
 }
 
-/// Only account and Claude App lists may scroll, and only above their limits.
-struct SettingsItemList<Content: View>: View {
-    let count: Int
-    let limit: Int
-    let rowHeight: CGFloat
+/// All right-hand form controls share one column, including toggles.
+struct SettingsControl<Content: View>: View {
+    let title: LocalizedStringKey
+    var controlWidth: CGFloat = 260
     @ViewBuilder var content: Content
 
     var body: some View {
-        if count > limit {
-            ScrollView { content }
-                .frame(height: CGFloat(limit) * rowHeight)
-        } else {
-            content
-        }
+        HStack {
+            Text(title)
+            Spacer(minLength: 12)
+            content.frame(width: controlWidth, alignment: .trailing)
+        }.frame(minHeight: 24)
+    }
+}
+
+/// Secondary row actions use the same quiet, accessible menu in every list.
+struct SettingsActions<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        Menu { content } label: { Image(systemName: "ellipsis.circle") }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .accessibilityLabel(Text("Actions"))
+    }
+}
+
+struct SettingsListButtons<Add: View>: View {
+    @ViewBuilder var add: Add
+    let canRemove: Bool
+    let remove: () -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ControlGroup {
+                add
+                Button("Remove", systemImage: "minus", action: remove).disabled(!canRemove)
+            }.fixedSize()
+            Spacer()
+        }.controlSize(.small)
     }
 }
 
@@ -64,29 +89,14 @@ struct SettingsPages<Item, ID: Hashable, Row: View>: View {
             ForEach(Array(items.dropFirst(currentPage * pageSize).prefix(pageSize)), id: id) { row($0) }
             if items.count > pageSize {
                 HStack {
-                    Button { page = max(0, currentPage - 1) } label: { Image(systemName: "chevron.left") }
+                    Button("Previous page") { page = max(0, currentPage - 1) }
                         .disabled(currentPage == 0).accessibilityLabel(Text("Previous page"))
-                    Text("Page \(currentPage + 1) of \(lastPage + 1)").font(.caption).foregroundStyle(.secondary)
-                    Button { page = min(lastPage, currentPage + 1) } label: { Image(systemName: "chevron.right") }
+                    Text("Page \(currentPage + 1) of \(lastPage + 1)").font(.footnote).foregroundStyle(.secondary)
+                    Button("Next page") { page = min(lastPage, currentPage + 1) }
                         .disabled(currentPage == lastPage).accessibilityLabel(Text("Next page"))
                 }.controlSize(.mini).frame(maxWidth: .infinity).padding(.top, 6)
             }
         }
-    }
-}
-
-struct SettingsHelp: View {
-    let text: String
-    @State private var presented = false
-
-    var body: some View {
-        Button { presented.toggle() } label: { Image(systemName: "questionmark.circle") }
-            .buttonStyle(.plain).foregroundStyle(.secondary)
-            .accessibilityLabel(Text("Help"))
-            .popover(isPresented: $presented) {
-                Text(verbatim: text).font(.callout).padding(16).frame(width: 300)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
     }
 }
 
@@ -97,12 +107,12 @@ struct SettingsError: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
-            Text(verbatim: message).font(.caption).foregroundStyle(.red).lineLimit(2).help(message)
+            Text(verbatim: message).font(.footnote).foregroundStyle(.red).lineLimit(2).help(message)
             Spacer(minLength: 0)
-            Button(String(localized: "Details")) { details.toggle() }.controlSize(.small)
+            Button(String(localized: "Show Details")) { details.toggle() }.controlSize(.small)
                 .popover(isPresented: $details) {
                     VStack(alignment: .leading, spacing: 12) {
-                        Text(verbatim: message).font(.caption).textSelection(.enabled)
+                        Text(verbatim: message).font(.footnote).textSelection(.enabled)
                         Button(String(localized: "Copy details")) {
                             NSPasteboard.general.clearContents()
                             NSPasteboard.general.setString(message, forType: .string)

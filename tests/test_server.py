@@ -9,6 +9,7 @@ import tempfile
 import threading
 import time
 import unittest
+import uuid
 from datetime import datetime, timezone
 from email.message import Message
 from pathlib import Path
@@ -44,9 +45,7 @@ class Response(io.BytesIO):
 
 class ServerTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        self.home = Path(self.temp.name)
+        self.home = Path(tempfile.mkdtemp(prefix="claude-usage-test-"))
         self.directory = self.home / "accounts"
         self.directory.mkdir()
         self.envfile = self.home / "env"
@@ -480,9 +479,9 @@ class ServerTests(unittest.TestCase):
                 self.assertEqual(self.request("POST", path, headers, body), (400, b'{"ok":false,"error":"invalid body"}'))
         self.assertFalse((self.home / "app").exists())
 
-    def test_server_version_is_360(self):
-        self.assertEqual(server.SERVER_VERSION, "3.6.0")
-        self.assertEqual(json.loads(self.request("GET", "/api/ping")[1]), {"ok": True, "version": "3.6.0"})
+    def test_server_version_is_380(self):
+        self.assertEqual(server.SERVER_VERSION, "3.8.0")
+        self.assertEqual(json.loads(self.request("GET", "/api/ping")[1]), {"ok": True, "version": "3.8.0"})
 
     def probe_response(self, headers=None):
         self.urlopen.side_effect = lambda *a, **k: Response(headers=headers)
@@ -1422,7 +1421,7 @@ def send(value):
     print(json.dumps(value), flush=True)
 initialize = receive()
 assert initialize == {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
-    "clientInfo": {"name": "claude-usage-widget", "version": "3.6.0"}}}
+    "clientInfo": {"name": "claude-usage-widget", "version": "3.8.0"}}}
 send({"method": "configWarning", "params": {}})
 send({"id": 1, "result": {}})
 assert receive() == {"jsonrpc": "2.0", "method": "initialized"}
@@ -1514,7 +1513,7 @@ sys.stdin.read()
         with patch.object(server, "fetch_usage", return_value=usage), patch.object(server, "fetch_account", return_value={"logged_in": False}):
             self.assertEqual(json.loads(self.request("GET", "/api/usage")[1]), usage)
             self.assertEqual(json.loads(self.request("GET", "/api/account")[1]), {"logged_in": False})
-        self.assertEqual(self.request("GET", "/api/ping"), (200, b'{"ok":true,"version":"3.6.0"}'))
+        self.assertEqual(self.request("GET", "/api/ping"), (200, b'{"ok":true,"version":"3.8.0"}'))
         for path in ("/", "/index.html"):
             code, body = self.request("GET", path)
             self.assertEqual(code, 200)
@@ -1578,9 +1577,7 @@ class CreditsTests(unittest.TestCase):
     post_json = ServerTests.post_json
 
     def setUp(self):
-        temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.home = Path(temp.name)
+        self.home = Path(tempfile.mkdtemp(prefix="claude-credits-test-"))
         self.config = self.home / "credits.json"
         self.dirs = [self.home / "fleet-ledger", self.home / "local-ledger"]
         for directory in self.dirs:
@@ -1607,12 +1604,14 @@ class CreditsTests(unittest.TestCase):
                                           "API_CREDITS_LEDGER_DIRS": os.pathsep.join(map(str, self.dirs)),
                                           "OPENAI_ADMIN_KEY_FILE": str(self.key),
                                           "ANTHROPIC_ADMIN_KEY_DIR": str(self.anthropic_keys),
+                                          "OPENAI_ADMIN_KEY_DIR": str(self.anthropic_keys),
                                           "CLAUDE_USAGE_CREDIT_LOG": str(self.checker_log)}))
         self.clock = self.enter(patch.object(server.time, "time", return_value=self.now))
         self.urlopen = self.enter(patch.object(server._credits_opener, "open",
                                                side_effect=AssertionError("network forbidden")))
         server._costs_cache.update(at=0, key=None, spent=None, ttl=0)
         self.enter(patch.object(server, "_anthropic_costs_cache", {}))
+        self.enter(patch.object(server, "_openai_costs_cache", {}))
         duplicate = self.entry("anthropic", 2.5)
         (self.dirs[0] / "one.jsonl").write_text("\n".join([
             duplicate, "not json", "[]", self.entry("anthropic", 900, "2026-11-19T00:00:00Z"),
@@ -1645,7 +1644,7 @@ class CreditsTests(unittest.TestCase):
     def clean_ledgers(self):
         for directory in self.dirs:
             for path in directory.glob("*.jsonl"):
-                path.unlink()
+                path.rename(path.with_name(path.name + ".removed-" + uuid.uuid4().hex))
 
     def write_ledger(self, entries):
         (self.dirs[0] / "fixture.jsonl").write_text("\n".join(entries) + "\n")
@@ -2337,7 +2336,7 @@ class CreditsTests(unittest.TestCase):
                              (409, {"ok": False, "error": "config offline"}))
         self.assertEqual(self.config.read_bytes(), b"")
         self.assertEqual(list(self.home.glob("credits.json.bak-*")), [])
-        self.config.unlink()
+        self.config.rename(self.home / ("credits.removed-" + uuid.uuid4().hex))
         self.assertEqual(self.post_anchor({"id": "openai", "balance": 50}),
                          (409, {"ok": False, "error": "config offline"}))
         self.assertFalse(self.config.exists())
@@ -2534,7 +2533,7 @@ class CreditsTests(unittest.TestCase):
         row = self.providers()["anthropic"]
         self.assertEqual(row["remaining"], 0)
         self.assertIsNone(row["next_expiry"])
-        self.config.unlink()
+        self.config.rename(self.home / ("credits.removed-" + uuid.uuid4().hex))
         self.assertEqual(json.loads(self.request("GET", "/api/credits")[1]),
                          {"providers": [], "archived": [], "checker": EMPTY_CHECKER})
 
@@ -3222,7 +3221,7 @@ class CreditsTests(unittest.TestCase):
             self.assertIsNotNone(server.anthropic_credit_spend("anthropic", current, force=force))
         key.write_text("fixture-rotated-admin-key")
         self.assertIsNotNone(server.anthropic_credit_spend("anthropic", anchor + 1))
-        key.unlink()
+        key.rename(key.with_name(key.name + ".removed-" + uuid.uuid4().hex))
         self.assertIsNone(server.anthropic_credit_spend("anthropic", anchor + 1))
         self.assertEqual(self.urlopen.call_count, 4)
 
@@ -3383,7 +3382,7 @@ class CreditsTests(unittest.TestCase):
 
     def test_checker_is_included_even_when_config_is_missing_or_invalid(self):
         self.checker_log.write_text("2026-11-24T11:00:00Z anthropic action=updated\n")
-        self.config.unlink()
+        self.config.rename(self.home / ("credits.removed-" + uuid.uuid4().hex))
         self.assertEqual(json.loads(self.request("GET", "/api/credits")[1])["checker"]["age_hours"], 1.0)
         self.config.write_text("invalid")
         self.assertEqual(json.loads(self.request("GET", "/api/credits")[1])["checker"]["results"],
@@ -3439,6 +3438,83 @@ class CreditsTests(unittest.TestCase):
         self.assertEqual(rows["anthropic_pho"]["remaining"], 197)
         self.assertAlmostEqual(rows["openai"]["remaining"], 88.58)
         self.assertEqual([row["spend_source"] for row in rows.values()], ["ledger"] * 3)
+
+
+    def test_widget_openai_keys_are_isolated_and_do_not_change_credit_format(self):
+        self.data["providers"] = {}
+        self.save_config()
+        identifiers = []
+        for label in ("First", "Second"):
+            code, body = self.post_json("/api/credits/providers", {"type": "openai", "label": label, "balance": 42})
+            self.assertEqual(code, 200)
+            row = body["provider"]
+            identifiers.append(row["id"])
+            self.assertEqual(row["ledger_account"], "widget:" + row["id"])
+            (self.anthropic_keys / (row["ledger_account"] + "-admin.key")).write_text("fixture-" + label)
+        before = self.config.read_bytes()
+        self.clock.return_value = self.now + 3 * 86400
+        def respond(request, **kwargs):
+            amount = 2 if request.get_header("Authorization") == "Bearer fixture-First" else 5
+            return Response(self.cost_page(amount, end_time=self.now + 2 * 86400))
+        self.urlopen.side_effect = respond
+        rows = self.providers()
+        self.assertEqual([rows[key]["remaining"] for key in identifiers], [40, 37])
+        self.assertTrue(all(rows[key]["estimated"] for key in identifiers))
+        self.assertEqual(self.config.read_bytes(), before)
+        for call in self.urlopen.call_args_list:
+            query = parse_qs(urlparse(call.args[0].full_url).query)
+            self.assertEqual(int(query["start_time"][0]), server.credit_next_utc_midnight(self.now))
+        for key in identifiers:
+            self.assertEqual(json.loads(before)["providers"][key]["ledger_account"], "widget:" + key)
+        self.assertNotIn("fixture-", json.dumps(rows))
+        self.assertEqual(self.providers(), rows)
+        self.assertEqual(self.urlopen.call_count, 2)
+
+    def test_widget_anthropic_admin_key_failure_and_removal_keep_manual_balance(self):
+        self.data["providers"] = {}
+        self.save_config()
+        _, body = self.post_json("/api/credits/providers", {"type": "anthropic", "label": "Work", "balance": 42})
+        identifier = body["provider"]["id"]
+        ledger = body["provider"]["ledger_account"]
+        key = self.anthropic_key(ledger)
+        self.clock.return_value = self.now + 3 * 86400
+        self.urlopen.side_effect = lambda *args, **kwargs: Response({"data": [
+            self.anthropic_bucket("2026-11-25T00:00:00Z", "2026-11-26T00:00:00Z", "250")
+        ]})
+        row = self.providers()[identifier]
+        self.assertEqual((row["remaining"], row["spend_source"]), (39.5, "anthropic_cost_report"))
+        self.assertTrue(row["estimated"])
+        self.assertEqual(self.urlopen.call_args.args[0].get_header("X-api-key"), "fixture-anthropic-admin-key")
+        server._anthropic_costs_cache.clear()
+        self.urlopen.side_effect = TimeoutError()
+        row = self.providers()[identifier]
+        self.assertEqual((row["remaining"], row["spend_source"]), (42, "manual"))
+        key.rename(key.with_name(key.name + ".removed"))
+        self.urlopen.reset_mock()
+        self.assertEqual(self.providers()[identifier]["remaining"], 42)
+        self.urlopen.assert_not_called()
+
+    def test_admin_key_names_reject_traversal_for_both_providers(self):
+        for provider in ("openai", "anthropic"):
+            for account in ("", "..", "a..b", "../key", "a/b", "a\\b", "/key", "a b", "a\n", "a" * 181):
+                with self.subTest(provider=provider, account=account), self.assertRaises(ValueError):
+                    server.credit_admin_key_path(account, provider)
+        self.assertEqual(server.credit_admin_key_path("widget:app_work", "anthropic").name,
+                         "widget:app_work-admin.key")
+
+    def test_widget_keys_do_not_follow_file_symlinks(self):
+        target = self.anthropic_keys / "outside"
+        target.write_text("fixture-private")
+        for provider in ("openai", "anthropic"):
+            ledger = "widget:app_" + provider
+            path = server.credit_admin_key_path(ledger, provider)
+            path.symlink_to(target)
+            self.assertFalse(server.credit_has_admin_key(ledger, provider))
+            with patch.object(Path, "read_text", side_effect=AssertionError("symlink must not be read")):
+                result = (server.openai_credit_spend(self.now, ledger_account=ledger) if provider == "openai" else
+                          server.anthropic_credit_spend(ledger, self.now))
+            self.assertIsNone(result)
+        self.urlopen.assert_not_called()
 
 
 if __name__ == "__main__":

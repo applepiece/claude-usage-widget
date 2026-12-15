@@ -36,8 +36,8 @@ private final class SettingsTabsController: NSTabViewController {
     }
 }
 
-/// Measure the complete intrinsic page, including margins, rather than adding
-/// guessed grouped-Form insets to the union of its sections.
+/// Measure the intrinsic form height, including its margins. QA separately checks
+/// native scroll-document extents so a clipped form cannot pass on window size alone.
 private struct SettingsHeightKey: PreferenceKey {
     static let defaultValue = CGRect.null
     static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = value.union(nextValue()) }
@@ -85,7 +85,7 @@ final class SettingsWindowController: NSWindowController {
                     Task { @MainActor [weak self] in self?.contentMeasured(bounds.height, tab: tab) }
                 }
             let host = NSHostingController(rootView: content)
-            // The window controls sizing; the page reports its natural height.
+            // The window controls sizing; each page reports its intrinsic form height.
             host.sizingOptions = []
             let item = NSTabViewItem(viewController: host)
             item.label = tab.title

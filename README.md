@@ -4,7 +4,7 @@ A native macOS menu bar app and floating desktop widget for Claude and Codex
 subscription usage. Orange shows 5-hour usage; purple shows weekly usage.
 Each bar shows percent **used** and its reset time. Version 3.1.1 is build 311.
 
-Changelog — **3.7.0:** adds [Claude Apps](docs/CLAUDE_APPS.md): ad-hoc signed desktop app copies, automatic rebuilds from the main app, a redesigned icon editor, and quick access from the menu bar.
+Changelog — **3.8.0 (381):** Settings size to their grouped content; compact account lists, ellipsis-circle Actions menus, a rebuilt API credit account sheet, and native drag reordering for Layout bars.
 Changelog — **3.1.1:** supports multiple API credit organizations with account-specific Claude promo spend and three QA credit rows.
 Changelog — **3.1.0:** adds API credit balances, expiry dates and low-credit warnings for Claude API and OpenAI API.
 
@@ -98,14 +98,20 @@ Settings has six tabs:
 | General | Launch at login, off until enabled by the user; desktop widget options. |
 | Menu Bar | Live preview; accounts shown; value; Show percentage; Keep icon in the menu bar. |
 | Layout | Add, remove, and reorder usage bars; API credits display and expiry warnings. |
-| Accounts | Primary and secondary accounts; editable short names; status and renewal commands; this Mac's Claude Code sign in, switch account and sign out; provider usage page links. |
+| Accounts | Primary and secondary selectors; usage and API credit accounts with Add/Remove and row actions; local Admin keys; Hidden and archived with Restore; this Mac's Claude Code login. |
 | Claude Apps | Separate Claude desktop apps, badge icons, per-profile menu-bar switches, legacy conversion, and Dock/Finder launch protection. |
 | About | Version and credits. |
+
+All six tabs use system grouped sections sized to their content. Lists have Add/Remove controls below them; account and Layout rows use an ellipsis-circle Actions menu. Select a row before removing it; confirmations explain which Macs are affected and how to restore it.
+
+**Accounts → API credit accounts → Add** accepts Anthropic or OpenAI, a label, optional organization, balance, expiry, monthly renewal, billing URL, and an optional Admin API key. **Actions** offers **Update Balance…**, **Set Admin Key…**, **Remove Admin Key…**, and **Open Billing Console**. App-added rows archive across Macs; envoy-managed rows hide on this Mac. Expand **Hidden and archived** to restore a credit account, or **Hidden accounts** in Usage accounts to restore a hidden usage account.
+
+Admin keys stay on this Mac in `~/.secrets/api-credits/<ledger_account>-admin.key` (file mode 600, new directory mode 700). The add request never contains the key. Replacement/removal moves the previous file into `removed/`; it does not delete it. **Auto** means the local key file exists, not that the last provider request succeeded. App-added accounts keep their existing `widget:<id>` ledger identity. The existing server reads each account's own key for provider cost requests; failures keep the manual balance. Automatic readings are estimates: Anthropic uses completed UTC days, and a new OpenAI account excludes the partial day before its first midnight to avoid subtracting costs incurred before the recorded balance. Team plans do not support the Admin key option described here.
 
 ### Usage bars and Layout
 
 In **Settings > Layout**, choose one to three bars, remove them with minus, and
-use the arrows to change their order. The account menu columns and desktop
+drag rows to change their order (or use Move Up/Down in Actions). The account menu columns and desktop
 widget update together. Session (orange) and Weekly (purple) are the defaults;
 per-model Weekly bars such as Fable use teal, and Extra usage uses green.
 Per-model data comes from the account signed in to Claude Code on this Mac.
@@ -133,18 +139,16 @@ default; turning it off shows Claw'd alone. Text follows the native menu bar's
 light/dark appearance. **Keep icon in the menu bar** is on by default; turn it off to show the status item
 only while the widget is minimized.
 
-In **Settings > Accounts**, type a **Short name** or pick one from the arrow
-menu: Automatic, the account label, its uppercase form, its first two letters
+In **Settings > Accounts**, choose **Actions > Short Name…**, then type a name or use **Suggestions**: Automatic, the account label, its uppercase form, its first two letters
 uppercased, or a Codex label prefixed with **›**. Edits update the menu bar live.
 Names allow any characters, with a six-character limit that preserves Thai and
 emoji. Empty or whitespace-only names use the automatic tag; matching names
 show an orange **Same as kkpk** caption. Automatic tags expand when initials
-collide. Short names also appear in account pickers and on the stacked widget's
-account tags. They do not rename the accounts.
+collide. Short names also appear on the stacked widget's account tags. They do not rename the accounts.
 
 **Refresh** requests all accounts with guarded `POST /api/refresh?account=<id>`.
 Snapshots younger than 60 seconds and failure backoffs prevent repeated probes.
-Settings account actions affect only this Mac's Claude Code login. Sign out
+The login section affects only this Mac's Claude Code login. Sign out
 asks for confirmation. Sign in starts a visible `claude auth login` in Terminal.
 Bridge token files remain unchanged. Old `barMode` preferences migrate once:
 Off becomes Claw'd alone; 5-Hour/Weekly/Both becomes the
@@ -469,7 +473,7 @@ usage endpoint ก่อนและ probe เมื่อจำเป็น ไ
 ตามด้วย **Show Widget**, **Refresh (⌘R)** แบบไม่มีข้อความรอง,
 **Settings… (⌘,)** และ **Quit (⌘Q)** สถานะ stale และข้อผิดพลาดยังแสดงบนการ์ด
 
-Settings แบ่งเป็น 5 แท็บ:
+Settings แบ่งเป็น 6 แท็บ โดยใช้กลุ่มฟอร์มมาตรฐานของ macOS:
 
 - **General**: เปิดตอน login macOS เมื่อผู้ใช้เลือกเองเท่านั้น ค่าเริ่มต้นปิด
   พร้อมตัวเลือก desktop widget และแสดงบัญชีหลักหรือบัญชีหลักพร้อมบัญชีรอง
@@ -478,13 +482,17 @@ Settings แบ่งเป็น 5 แท็บ:
   และ Value เป็น Most used (ค่าเริ่มต้น เลือกค่าสูงสุด) / Session / Weekly /
   Session and weekly มี Show percentage และ Keep icon in the menu bar
 - **Layout**: เลือกและเรียงแถบ usage 1–3 แถบสำหรับเมนูและ widget พร้อมตั้งค่า API credits
-- **Accounts**: เลือกบัญชีหลักและรอง ดูสถานะ คำสั่งต่ออายุ และลิงก์ usage
-  ตั้ง Short name ได้โดยพิมพ์หรือเลือกจากเมนูลูกศร จำกัด 6 ตัวอักษร รองรับไทยและ emoji
+- **Accounts**: เลือกบัญชีหลักและรอง เพิ่มและนำบัญชีการใช้งานหรือเครดิต API ออก
+  อัปเดตยอด ตั้งค่าคีย์ Admin ในเครื่อง และกู้คืนจากซ่อนและเก็บถาวรได้
+  บัญชีเครดิตที่เพิ่มเองจะเก็บถาวรบนทุก Mac ส่วนบัญชี envoy จะซ่อนเฉพาะเครื่องนี้
+  ตั้ง Short name จากเมนูการทำงาน แล้วพิมพ์หรือเลือกจากคำแนะนำ จำกัด 6 ตัวอักษร รองรับไทยและ emoji
   เว้นว่างเพื่อใช้ชื่อย่ออัตโนมัติ ชื่อซ้ำมีข้อความสีส้ม Same as ตามด้วยชื่อบัญชี
   ชื่อย่อเปลี่ยนบน menu bar ทันที รวมถึงรายการเลือกบัญชีและป้าย widget แบบสองบัญชี
   พร้อม sign in / switch / sign out ของ Claude Code บน Mac นี้
   sign out ยืนยันก่อนและไม่แก้ token ของบัญชี bridge
-- **About**: ข้อมูลเวอร์ชันและเครดิต
+- **Claude Apps**: รายการแอปแยกบัญชี พร้อมคอลัมน์แถบเมนู ปุ่มเปิด และเมนูการทำงาน
+  ใช้ปุ่ม + เพื่อสร้างแอป และ − เพื่อนำแอปที่เลือกออก ตัวเปิดแอปเก่ามีปุ่มแปลงในแถว
+- **About**: ชื่อแอป เวอร์ชัน ลิงก์ซอร์สโค้ด และแหล่งข้อมูลการใช้งาน
 
 ชื่อย่อแสดงเสมอแม้มีบัญชีเดียว เช่น **P 85%** ตัวเลขคือเปอร์เซ็นต์ที่ใช้ไป
 Session and weekly แสดงเช่น **P 15·85** ข้อมูลหายเป็น **–** ข้อผิดพลาดเป็น **!**

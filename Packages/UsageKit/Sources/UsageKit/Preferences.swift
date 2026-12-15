@@ -72,6 +72,20 @@ public struct Preferences {
         defaults.set(slots.map(\.raw), forKey: "barSlots")
     }
 
+    /// List.onMove supplies an insertion offset in the original collection,
+    /// including the position after the last row.
+    public func move(fromOffsets source: IndexSet, toOffset destination: Int) {
+        let slots = barSlots
+        guard !source.isEmpty, source.allSatisfy(slots.indices.contains),
+              (0...slots.count).contains(destination) else { return }
+        let moved = source.map { slots[$0] }
+        var remaining = slots.enumerated().filter { !source.contains($0.offset) }.map(\.element)
+        let insertion = destination - source.filter { $0 < destination }.count
+        remaining.insert(contentsOf: moved, at: insertion)
+        guard remaining != slots else { return }
+        defaults.set(remaining.map(\.raw), forKey: "barSlots")
+    }
+
     public var twoWidgets: Bool { defaults.string(forKey: "widgetAccounts") == "primarySecondary" }
     public var shortNames: [String: String] { defaults.dictionary(forKey: "accountShortNames") as? [String: String] ?? [:] }
     public var accountMenuState: AccountMenuState {

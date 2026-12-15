@@ -28,7 +28,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs, urlencode
 
-SERVER_VERSION = "3.7.2"
+SERVER_VERSION = "3.8.0"
 PORT = 8737
 SERVICE = "Claude Code-credentials"
 CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
@@ -1263,6 +1263,7 @@ _credits_lock = threading.Lock()
 _credits_config_lock = threading.Lock()
 _costs_cache = {"at": 0.0, "key": None, "spent": None, "ttl": 0.0}
 _anthropic_costs_cache = {}
+_openai_costs_cache = {}
 CREDITS_TIMEZONE = timezone(timedelta(hours=7))
 COSTS_CACHE_SECONDS = 30 * 60
 COSTS_RETRY_SECONDS = 5 * 60
@@ -1406,23 +1407,49 @@ def _credit_ledger_spend(providers, windows=None):
             for provider, costs in totals.items()}
 
 
-def openai_credit_spend(anchor, costs_day_baseline=None, force=False):
+def credit_admin_key_path(ledger_account, provider_type):
+    """Select one local key without allowing traversal or the global OpenAI fallback for widget rows."""
+    if provider_type not in ("openai", "anthropic"):
+        raise ValueError("invalid provider type")
+    if (not isinstance(ledger_account, str) or len(ledger_account) > 180
+            or ".." in ledger_account
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]*", ledger_account)):
+        raise ValueError("invalid ledger account")
+    if provider_type == "openai" and ledger_account == "openai":
+        return Path(os.environ.get("OPENAI_ADMIN_KEY_FILE", "~/.secrets/api-credits/openai-admin.key")).expanduser()
+    variable = "ANTHROPIC_ADMIN_KEY_DIR" if provider_type == "anthropic" else "OPENAI_ADMIN_KEY_DIR"
+    directory = Path(os.environ.get(variable, "~/.secrets/api-credits")).expanduser()
+    return directory / (ledger_account + "-admin.key")
+
+
+def credit_has_admin_key(ledger_account, provider_type):
+    try:
+        path = credit_admin_key_path(ledger_account, provider_type)
+        return not path.is_symlink() and path.is_file()
+    except (OSError, ValueError):
+        return False
+
+
+def openai_credit_spend(anchor, costs_day_baseline=None, force=False, ledger_account="openai"):
     """Fetch without the cache lock or redirects; cache successes and failures."""
     try:
         if costs_day_baseline is not None:
             credit_number(costs_day_baseline)
-        key_path = Path(os.environ.get("OPENAI_ADMIN_KEY_FILE",
-                                      "~/.secrets/api-credits/openai-admin.key")).expanduser()
+        key_path = credit_admin_key_path(ledger_account, "openai")
+        if key_path.is_symlink():
+            return None
         key = key_path.read_text().strip()
         if not key or any(c.isspace() for c in key):
             return None
     except (OSError, UnicodeError, ValueError, OverflowError):
         return None
-    cache_key = (anchor, costs_day_baseline, hashlib.sha256(key.encode()).hexdigest())
+    cache_key = (ledger_account, anchor, costs_day_baseline, hashlib.sha256(key.encode()).hexdigest())
     with _credits_lock:
-        if (not force and _costs_cache["key"] == cache_key
-                and time.time() - _costs_cache["at"] < _costs_cache["ttl"]):
-            return _costs_cache["spent"]
+        cache = (_costs_cache if ledger_account == "openai" else
+                 _openai_costs_cache.setdefault(ledger_account, {"at": 0, "key": None, "spent": None, "ttl": 0}))
+        if (not force and cache["key"] == cache_key
+                and time.time() - cache["at"] < cache["ttl"]):
+            return cache["spent"]
     spent = None
     try:
         amounts = []
@@ -1464,8 +1491,8 @@ def openai_credit_spend(anchor, costs_day_baseline=None, force=False):
         # HTTP errors can contain request headers. Never log or serialize them.
         pass
     with _credits_lock:
-        _costs_cache.update(at=time.time(), key=cache_key, spent=spent,
-                            ttl=COSTS_CACHE_SECONDS if spent is not None else COSTS_RETRY_SECONDS)
+        cache.update(at=time.time(), key=cache_key, spent=spent,
+                     ttl=COSTS_CACHE_SECONDS if spent is not None else COSTS_RETRY_SECONDS)
     return spent
 
 
@@ -1477,11 +1504,10 @@ def credit_next_utc_midnight(anchor_ts):
 def anthropic_credit_spend(ledger_account, anchor_ts, force=False):
     """Optional org-wide costs for completed UTC days; never expose API errors."""
     try:
-        # Account names select a file inside the key directory, never a path.
-        if not isinstance(ledger_account, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", ledger_account):
+        path = credit_admin_key_path(ledger_account, "anthropic")
+        if path.is_symlink():
             return None
-        directory = Path(os.environ.get("ANTHROPIC_ADMIN_KEY_DIR", "~/.secrets/api-credits")).expanduser()
-        key = (directory / (ledger_account + "-admin.key")).read_text().strip()
+        key = path.read_text().strip()
         if not key or any(c.isspace() for c in key):
             return None
         start = credit_next_utc_midnight(anchor_ts)
@@ -1648,18 +1674,22 @@ def credit_provider(provider, provider_type, data, anchor_at, grants, extra, led
     spent, partial, spent_by_tool = ledger
     manual = data.get("added_in_widget") is True
     source = "manual" if manual else "ledger"
-    if provider_type == "openai" and not manual:
-        exact = openai_credit_spend(anchor_at, data["anchor"].get("costs_day_baseline"))
+    account = data.get("ledger_account", provider_type)
+    if provider_type == "openai" and (not manual or credit_has_admin_key(account, provider_type)):
+        # Widget anchors may predate key setup. Exclude that partial UTC day unless a baseline exists.
+        baseline = data["anchor"].get("costs_day_baseline")
+        start = credit_next_utc_midnight(anchor_at) if manual and baseline is None else anchor_at
+        exact = (openai_credit_spend(start, baseline, ledger_account=account) if account != "openai"
+                 else openai_credit_spend(start, baseline))
         if exact is not None:
             spent, partial, source = exact, False, "openai_costs"
-    if provider_type == "anthropic" and not manual:
-        account = data.get("ledger_account", "anthropic")
+    if provider_type == "anthropic" and (not manual or credit_has_admin_key(account, provider_type)):
         exact = anthropic_credit_spend(account, anchor_at)
         if exact is not None:
             admin_spent, covered_until = exact
             first_day = credit_next_utc_midnight(anchor_at)
-            gap_spent, partial, _ = credit_ledger_window_spend(
-                account, [(anchor_at, min(first_day, now)), (covered_until, now)])
+            gap_spent, partial, _ = ((0, True, {}) if manual else credit_ledger_window_spend(
+                account, [(anchor_at, min(first_day, now)), (covered_until, now)]))
             spent, source = math.fsum((admin_spent, gap_spent)), "anthropic_cost_report"
     unallocated = spent
     for grant in grants:
@@ -1680,7 +1710,7 @@ def credit_provider(provider, provider_type, data, anchor_at, grants, extra, led
         "remaining": math.fsum(grant["remaining"] for grant in live),
         "granted": math.fsum(grant["amount"] for grant in live
                              if grant.get("synthesized") or grant["anchor_remaining"] > 0),
-        "estimated": any(grant.get("synthesized", False) for grant in live),
+        "estimated": (manual and source != "manual") or any(grant.get("synthesized", False) for grant in live),
         "estimated_since": (min(synthesized, key=lambda grant: credit_timestamp(grant["start"]))["start"]
                             if synthesized else None),
         "renews": {"date": renewal["date"], "amount": renewal["recurs"]["amount"]} if renewal else None,
@@ -1689,7 +1719,7 @@ def credit_provider(provider, provider_type, data, anchor_at, grants, extra, led
         "console": data["console"], "stale_days": max(0, int((now - anchor_at) // 86400)), "note": note,
         "anchor_age_hours": round(max(0.0, (now - anchor_at) / 3600), 1),
         "anchor_stale": now - anchor_at > 48 * 3600,
-        "removable": manual,
+        "removable": manual, "ledger_account": account,
     }
     if source == "anthropic_cost_report":
         row["spend_note"] = "cost report includes all org API usage"
@@ -1849,6 +1879,7 @@ def write_credits_config(path, config, now):
                 pass
     with _credits_lock:
         _costs_cache.update(at=0.0, key=None, spent=None, ttl=0.0)
+        _openai_costs_cache.clear()
 
 
 def add_credit_provider(update):

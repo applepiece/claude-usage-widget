@@ -183,6 +183,31 @@ struct UsageMetricTests {
         #expect(defaults.stringArray(forKey: "barSlots") == ["weekly:Fable"])
     }
 
+    @Test @MainActor func draggingSlotsUsesOriginalInsertionOffsets() throws {
+        let suite = "UsageKitTests.DragBarSlots." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let original: [UsageMetric] = [.session, .weekly, .extraUsage]
+        let preferences = Preferences(defaults)
+        let cases: [(IndexSet, Int, [UsageMetric])] = [
+            (IndexSet(integer: 0), 3, [.weekly, .extraUsage, .session]),
+            (IndexSet(integer: 2), 0, [.extraUsage, .session, .weekly]),
+            (IndexSet([0, 1]), 3, [.extraUsage, .session, .weekly]),
+            (IndexSet([1, 2]), 0, [.weekly, .extraUsage, .session]),
+            (IndexSet(integer: 0), 1, original),
+            (IndexSet(integer: 1), 1, original),
+            (IndexSet(), 2, original),
+            (IndexSet(integer: 3), 0, original),
+            (IndexSet(integer: 0), -1, original),
+            (IndexSet(integer: 0), 4, original),
+        ]
+        for (source, destination, expected) in cases {
+            defaults.set(original.map(\.raw), forKey: "barSlots")
+            preferences.move(fromOffsets: source, toOffset: destination)
+            #expect(preferences.barSlots == expected)
+            #expect(defaults.stringArray(forKey: "barSlots") == expected.map(\.raw))
+        }
+    }
+
     @Test func columnAndWidgetGeometrySupportOneToThreeBars() {
         #expect(UsageBarLayout.menuColumnStops(count: 1) == [264])
         #expect(UsageBarLayout.menuColumnStops(count: 2) == [210, 264])

@@ -54,7 +54,7 @@ struct QAOptions {
 
     @MainActor func accounts() -> [UsageAccount] {
         var accounts = sampleAccounts()
-        if ["settings-accounts", "add-account-claude", "add-account-codex", "add-account-gemini", "add-credit", "account-shortname"].contains(open ?? "") {
+        if ["settings-accounts", "settings-accounts-hidden", "api-credit-remove-alert", "add-api-credit", "add-account-claude", "add-account-codex", "add-account-gemini", "add-credit", "account-shortname"].contains(open ?? "") {
             accounts = [accounts[0], accounts[1], accounts[3], accounts[5]]
             accounts[0].origin = "this_mac"
             accounts[1].origin = "envoy"
@@ -120,17 +120,19 @@ extension AppDelegate {
             case "settings-general": tab = .general
             case "settings-menubar": tab = .menuBar
             case "settings-layout": tab = .layout
-            case "settings-accounts", "add-account-claude", "add-account-codex", "add-account-gemini", "add-credit", "account-shortname": tab = .accounts
+            case "settings-accounts", "settings-accounts-hidden", "api-credit-remove-alert", "add-api-credit", "add-account-claude", "add-account-codex", "add-account-gemini", "add-credit", "account-shortname": tab = .accounts
             case "settings-claude-apps", "settings-claude-apps-empty", "add-claude-app", "edit-claude-app", "add-claude-app-progress", "claude-app-permissions": tab = .claudeApps
             case "settings-about": tab = .about
             default: return
             }
             model.claudeApps.configureQA(target: kind)
+            model.qaShowHiddenAccounts = kind == "settings-accounts-hidden"
             showSettings(tab: tab)
+            if kind == "api-credit-remove-alert" { model.removingCredit = model.credits.last }
             if kind == "add-account-claude" { model.accountSheet = .claude }
             if kind == "add-account-codex" { model.accountSheet = .codex }
             if kind == "add-account-gemini" { model.accountSheet = .gemini }
-            if kind == "add-credit" { model.accountSheet = .credit }
+            if kind == "add-credit" || kind == "add-api-credit" { model.accountSheet = .credit }
             if ["add-claude-app", "add-claude-app-progress"].contains(kind) { model.claudeApps.showAddSheet = true }
             if kind == "edit-claude-app" { model.claudeApps.editing = model.claudeApps.profiles.first }
             if kind == "account-shortname" { model.shortNameAccountID = model.visibleAccounts.first?.id }
@@ -146,7 +148,7 @@ extension AppDelegate {
         switch kind {
         case "menu": visible = trackingMenu != nil
         case "credits-card", "credits-update", "account-shortname": visible = qaWindow?.isVisible == true
-        case "add-account-claude", "add-account-codex", "add-account-gemini", "add-credit", "add-claude-app", "edit-claude-app", "add-claude-app-progress", "claude-app-permissions": visible = settingsController?.window?.attachedSheet?.isVisible == true
+        case "add-account-claude", "add-account-codex", "add-account-gemini", "add-credit", "add-api-credit", "api-credit-remove-alert", "add-claude-app", "edit-claude-app", "add-claude-app-progress", "claude-app-permissions": visible = settingsController?.window?.attachedSheet?.isVisible == true
         default: visible = settingsController?.window?.isVisible == true
         }
         guard visible else { return }
@@ -181,6 +183,8 @@ extension AppDelegate {
                 rep.size = view.bounds.size
                 view.cacheDisplay(in: view.bounds, to: rep)
                 try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+                let overflow = qaOverflowCount(in: view)
+                FileHandle.standardOutput.write(Data("QA-OVERFLOW \(kind) \(overflow)\n".utf8))
                 let size = "QA-SIZE \(kind) \(view.bounds.width) \(view.bounds.height) 2\n"
                 FileHandle.standardOutput.write(Data(size.utf8))
                 if kind.hasPrefix("settings-"), let height = settingsController?.measuredContentHeight {
@@ -195,6 +199,17 @@ extension AppDelegate {
         FileHandle.standardOutput.write(Data("QA-VERSION \(version) \(build)\n".utf8))
         let line = "QA-READY \(ProcessInfo.processInfo.processIdentifier) \(kind)\n"
         FileHandle.standardOutput.write(Data(line.utf8))
+    }
+
+    /// A fixed viewport alone is not a fit pass: inspect native form/list document extents too.
+    private func qaOverflowCount(in view: NSView) -> Int {
+        guard !view.isHidden else { return 0 }
+        var count = 0
+        if let scroll = view as? NSScrollView, let document = scroll.documentView,
+           document.bounds.height > scroll.contentView.bounds.height + 1 {
+            count += 1
+        }
+        return count + view.subviews.reduce(0) { $0 + qaOverflowCount(in: $1) }
     }
 
     @objc private func finishQA() {

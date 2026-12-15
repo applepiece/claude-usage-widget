@@ -11,6 +11,7 @@ ROUTES = (
     "add-claude-app", "edit-claude-app", "add-claude-app-progress",
     "claude-app-permissions", "add-account-claude", "add-account-codex",
     "add-account-gemini", "add-credit", "account-shortname",
+    "add-api-credit", "api-credit-remove-alert", "settings-accounts-hidden",
 )
 
 
@@ -20,7 +21,10 @@ def check_snapshot(directory, route, appearance):
     try:
         log = stem.with_suffix(".log").read_text()
         assert re.search(rf"^QA-READY \d+ {re.escape(route)}$", log, re.M), "missing QA-READY"
-        assert "QA-VERSION 3.7.2 373\n" in log, "build a 3.7.2 (373) app first"
+        assert "QA-VERSION 3.8.0 381\n" in log, "build a 3.8.0 (381) app first"
+        overflow = re.search(rf"^QA-OVERFLOW {re.escape(route)} (\d+)$", log, re.M)
+        assert overflow, "missing native form/list overflow metadata"
+        assert int(overflow[1]) == 0, "native form or list content is clipped or scrolls"
         size = re.search(rf"^QA-SIZE {re.escape(route)} ([\d.]+) ([\d.]+) 2$", log, re.M)
         assert size, "missing 2× point-size metadata"
         point_width, point_height = map(float, size.groups())
@@ -31,10 +35,13 @@ def check_snapshot(directory, route, appearance):
         width, height = pixels_wide / 2, pixels_high / 2
         assert (pixels_wide, pixels_high) == (math.ceil(point_width * 2), math.ceil(point_height * 2)), "PNG scale mismatch"
         if route.startswith("settings-"):
-            assert width == 640 and 0 < height <= 560, "tab exceeds 640 × 560 pt"
+            limit = 640 if route.startswith("settings-accounts") else 560  # Accounts may grow; still fits a 13" Air
+            assert width == 640 and 0 < height <= limit, f"tab exceeds 640 × {limit} pt"
             content = re.search(rf"^QA-CONTENT {re.escape(route)} ([\d.]+)$", log, re.M)
             assert content, "missing intrinsic page height"
-            assert 0 < float(content[1]) <= min(560, point_height) + 0.5, "page content is clipped"
+            assert 0 < float(content[1]) <= min(limit, point_height) + 0.5, "page content is clipped"
+        elif route in ("add-credit", "add-api-credit"):
+            assert width == 520 and 0 < height <= 460, "API credit sheet exceeds 520 × 460 pt"
         else:
             assert 0 < width <= 600 and 0 < height <= 480, "sheet exceeds 600 × 480 pt"
     except (OSError, ValueError, struct.error, AssertionError) as error:

@@ -24,6 +24,12 @@ final class AppModel {
         return creditSnapshot.providers.filter { preferences.hiddenCreditIDs.contains($0.id) }
     }
     var accountSheet: AccountSheet?
+    var removingCredit: CreditProvider?
+    var qaShowHiddenAccounts = false
+    var adminKeyRevision = 0
+    @ObservationIgnored private let adminKeys: AdminKeyStore?
+    @ObservationIgnored var updateBalanceAction: (CreditProvider) -> Void = { _ in }
+
     var shortNameAccountID: String?
     var creditsUpdatedAt: Date? { creditSnapshot.updatedAt }
     var refreshing = false
@@ -35,13 +41,14 @@ final class AppModel {
     @ObservationIgnored var widgetAction: (Bool) -> Void = { _ in }
     @ObservationIgnored var refreshAction: () -> Void = {}
     @ObservationIgnored var signInAction: () -> Void = {}
-    @ObservationIgnored var managementAction: (UsageClient.ManagementRequest) async -> String? = { _ in
-        String(localized: "Could not reach the local usage server. Please try again.")
+    @ObservationIgnored var managementAction: (UsageClient.ManagementRequest) async -> UsageClient.ManagementResult = { _ in
+        .failure(String(localized: "Could not reach the local usage server. Please try again."))
     }
     @ObservationIgnored var shortNameWindowAction: (NSWindow) -> Void = { _ in }
     @ObservationIgnored var signOutAction: () -> Void = {}
 
     init(preferences: Preferences, isQA: Bool) {
+        self.adminKeys = isQA ? nil : AdminKeyStore(directory: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".secrets/api-credits"))
         self.preferences = preferences
         self.isQA = isQA
         self.claudeApps = ClaudeAppsModel(isQA: isQA, defaults: preferences.defaults)
@@ -82,6 +89,11 @@ final class AppModel {
         preferencesRevision += 1
     }
 
+    func moveBars(fromOffsets source: IndexSet, toOffset destination: Int) {
+        preferences.move(fromOffsets: source, toOffset: destination)
+        preferencesRevision += 1
+    }
+
     func customShortName(for id: String) -> String {
         _ = preferencesRevision
         return preferences.shortNames[id] ?? ""
@@ -114,7 +126,11 @@ final class AppModel {
 
     func save(_ change: UsageClient.ManagementRequest) async -> String? {
         guard !isQA else { return nil }
-        let error = await managementAction(change)
+        let error: String?
+        switch await managementAction(change) {
+        case .success: error = nil
+        case let .failure(message): error = message
+        }
         if error == nil, case let .removeAccount(id) = change {
             preferences.removeAccount(id)
             accounts.removeAll { $0.id == id }
@@ -123,6 +139,40 @@ final class AppModel {
         }
         return error
     }
+
+    func createCredit(_ draft: CreditProviderDraft) async -> UsageClient.ManagementResult {
+        guard !isQA else { return .success(CreditSamples.providers().last) }
+        let result = await managementAction(.addCredit(draft))
+        if case let .success(provider?) = result {
+            creditSnapshot.providers.removeAll { $0.id == provider.id }
+            creditSnapshot.providers.append(provider)
+        }
+        return result
+    }
+
+    func hasAdminKey(for provider: CreditProvider) -> Bool {
+        _ = adminKeyRevision
+        guard let ledger = provider.ledgerAccount, let adminKeys else { return false }
+        return adminKeys.contains(ledgerAccount: ledger)
+    }
+
+    func setAdminKey(_ key: String, for provider: CreditProvider) throws {
+        guard !isQA else { return }
+        guard let ledger = provider.ledgerAccount, let adminKeys else { throw AdminKeyError.invalidAccount }
+        try adminKeys.set(key, ledgerAccount: ledger)
+        adminKeyRevision += 1
+        refreshNow()
+    }
+
+    func removeAdminKey(for provider: CreditProvider) throws {
+        guard !isQA else { return }
+        guard let ledger = provider.ledgerAccount, let adminKeys else { throw AdminKeyError.invalidAccount }
+        try adminKeys.remove(ledgerAccount: ledger)
+        adminKeyRevision += 1
+        refreshNow()
+    }
+
+    func updateBalance(_ provider: CreditProvider) { updateBalanceAction(provider) }
 
     func setWidgetVisible(_ visible: Bool) { widgetAction(visible) }
     func refreshNow() { refreshAction() }

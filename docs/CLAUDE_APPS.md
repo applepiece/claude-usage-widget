@@ -1,4 +1,4 @@
-# Claude Apps · 3.7.1 (372)
+# Claude Apps · 3.8.0 (381)
 
 Settings → **Claude Apps**, after Accounts, manages independent copies of Claude
 Desktop. Add an app, choose a name/profile ID, a Remixicon symbol or one or two
@@ -6,10 +6,9 @@ uppercase characters, and one of eight colours. The preview uses the same icon
 renderer as installation. Each clone has a distinct Dock icon and sign-in folder.
 An existing sign-in folder is reused. Changing an icon does not rename a profile.
 
-The main Claude appears first with its original icon. Each row shows running and
-signed-in state, a compact **Show in menu bar** switch, **Open** (or **Show** when
-running), and an actions menu. **New App** opens a two-column editor with a live
-128 pt icon, a Dock-size comparison, an eight-column symbol grid, letters and
+The main Claude appears first with its original icon in the native grouped **Apps** section. Rows show only attention or running status: **Running**, **Update ready**, **Needs permissions**, or **Old launcher**. The **Menu bar** column labels each switch; **Open** becomes **Show** while running. The **…** menu contains secondary actions. Select a stopped clone and use **− Remove**, or use **+ New App…** below the list. The main app cannot be removed. Legacy conversion happens in its row; there is no banner or repeated page title.
+
+**New App…** opens a two-column editor with a live 96 pt icon, a Dock-size comparison, an eight-column symbol grid, letters and
 colour controls. Arrow keys navigate the symbol grid; Return saves and Escape
 cancels. Names can change; the slug and sign-in folder remain fixed. New apps
 start with their Claude menu-bar icon off and **Open when ready** on. Details and
@@ -17,7 +16,7 @@ Advanced are collapsed by default; file paths stay in Details and confirmations.
 
 The editor reports Copying Claude → Applying icon → Signing → Registering, with
 inline errors and Copy details. Editing a running app offers **Quit and apply**;
-rebuild and removal refuse while it runs. Switch changes show **Restart to apply**;
+rebuild and removal refuse while it runs. Switch changes expose **Restart to apply** in the row’s **…** menu;
 restart waits up to 15 seconds for graceful exit and applies pending repairs or
 updates before reopening. Timeouts never force-quit a normal restart.
 
@@ -26,7 +25,7 @@ clones have their own icons and a green running dot. Click to open/activate, or
 choose **Manage Claude Apps…** to reach the tab. The per-row switch controls
 Claude’s own tray icon, not visibility in this section.
 
-Old AppleScript launchers appear as **Launcher (old)**. **Convert** decompiles the
+Old AppleScript launchers appear as **Old launcher**. **Convert** decompiles the
 launcher to recover its `--user-data-dir`, derives the slug after `Claude-`, and
 preserves that exact directory. Nonstandard directories are reported without
 conversion. Running profiles cannot be converted, replaced, or removed.
@@ -330,3 +329,19 @@ This script uses the existing QA snapshot hooks for all six settings/sheet route
 appearances. A separate menu readiness pass checks the `menu` route. It starts only the built Claude Usage in QA mode, waits for its normal
 QA exit, and does not launch a browser or Claude Desktop. Window/layout QA was not
 run during this restricted implementation session.
+
+
+## Native Settings QA (Brief 5)
+
+All six tabs use grouped forms at 640 pt wide, with intrinsic content heights instead of estimated viewports. Accounts use compact rows with restore disclosures at the end of each list. Account and Layout actions use accessible ellipsis-circle menus; Layout supports native drag reordering. The API credit sheet uses three grouped sections at 520 pt wide, with an inline field-style expiry picker and a monthly amount row only when renewal is on. Settings keys, including Accounts and API credit controls, have English and Thai translations. `qa/settings-native.py` checks these source/localization contracts without starting an app.
+
+`qa/settings-fit.sh` now covers 19 routes in both appearances, including `add-api-credit` (the `add-credit` alias remains), `api-credit-remove-alert`, and `settings-accounts-hidden`. QA mode has no Admin key store and performs no key reads, writes, or management requests. The snapshot protocol requires build 381 and reports native scroll-document overflow as well as window dimensions, so a fixed frame cannot hide clipped form content. Tabs must fit within 640 × 560 pt; both API credit sheet routes must fit 520 × 460 pt. Other sheets retain the 600 × 480 pt limit.
+
+Run outside the sandbox, once GUI launches are authorized:
+
+```sh
+bash qa/settings-fit.sh
+SETTINGS_FIT_LANGUAGE=th bash qa/settings-fit.sh
+```
+
+No new screenshots are supplied from the restricted implementation session; dimensions, focus behavior, drag reorder, contrast, and Thai fit still require these rendered checks. Existing screenshots describe earlier layouts.
