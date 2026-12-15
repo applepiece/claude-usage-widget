@@ -4,7 +4,7 @@ A native macOS menu bar app and floating desktop widget for Claude and Codex
 subscription usage. Orange shows 5-hour usage; purple shows weekly usage.
 Each bar shows percent **used** and its reset time. Version 3.1.1 is build 311.
 
-Changelog — **3.8.0 (381):** Settings size to their grouped content; compact account lists, ellipsis-circle Actions menus, a rebuilt API credit account sheet, and native drag reordering for Layout bars.
+Changelog — **3.8.0 (383):** Accounts and Layout use bordered lists with 24 pt rows, full-row selection and Add/Remove controls directly underneath. Selection turns grey in inactive windows. Accounts QA is limited to 640 pt tall, or 680 pt with hidden rows expanded. Layout bars retain drag reordering; only the outer form scrolls when needed.
 Changelog — **3.1.1:** supports multiple API credit organizations with account-specific Claude promo spend and three QA credit rows.
 Changelog — **3.1.0:** adds API credit balances, expiry dates and low-credit warnings for Claude API and OpenAI API.
 

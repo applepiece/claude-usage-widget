@@ -26,6 +26,8 @@ final class AppModel {
     var accountSheet: AccountSheet?
     var removingCredit: CreditProvider?
     var qaShowHiddenAccounts = false
+    var qaSelectedAccountID: String?
+    var qaAdminKeyIDs: Set<String> = []
     var adminKeyRevision = 0
     @ObservationIgnored private let adminKeys: AdminKeyStore?
     @ObservationIgnored var updateBalanceAction: (CreditProvider) -> Void = { _ in }
@@ -151,6 +153,7 @@ final class AppModel {
     }
 
     func hasAdminKey(for provider: CreditProvider) -> Bool {
+        if isQA { return qaAdminKeyIDs.contains(provider.id) }
         _ = adminKeyRevision
         guard let ledger = provider.ledgerAccount, let adminKeys else { return false }
         return adminKeys.contains(ledgerAccount: ledger)

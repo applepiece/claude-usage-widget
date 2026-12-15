@@ -52,15 +52,21 @@ struct QAOptions {
         }
     }
 
+    var usesAccountFixtures: Bool {
+        ["settings-accounts", "settings-accounts-hidden", "settings-accounts-selected",
+         "api-credit-remove-alert", "add-api-credit", "add-account-claude", "add-account-codex",
+         "add-account-gemini", "add-credit", "account-shortname"].contains(open ?? "")
+    }
+
     @MainActor func accounts() -> [UsageAccount] {
         var accounts = sampleAccounts()
-        if ["settings-accounts", "settings-accounts-hidden", "api-credit-remove-alert", "add-api-credit", "add-account-claude", "add-account-codex", "add-account-gemini", "add-credit", "account-shortname"].contains(open ?? "") {
-            accounts = [accounts[0], accounts[1], accounts[3], accounts[5]]
+        if usesAccountFixtures {
             accounts[0].origin = "this_mac"
             accounts[1].origin = "envoy"
-            accounts[2].origin = "app"
-            accounts[2].removable = true
-            accounts[3].origin = "envoy"
+            accounts[3].origin = "app"
+            accounts[3].removable = true
+            accounts.append(UsageAccount(id: "hidden-sample", label: "sample-hidden",
+                                         email: "hidden@example.com", provider: .claude, origin: "envoy"))
         }
         switch state {
         case "signedout": return []
@@ -120,13 +126,14 @@ extension AppDelegate {
             case "settings-general": tab = .general
             case "settings-menubar": tab = .menuBar
             case "settings-layout": tab = .layout
-            case "settings-accounts", "settings-accounts-hidden", "api-credit-remove-alert", "add-api-credit", "add-account-claude", "add-account-codex", "add-account-gemini", "add-credit", "account-shortname": tab = .accounts
+            case "settings-accounts", "settings-accounts-hidden", "settings-accounts-selected", "api-credit-remove-alert", "add-api-credit", "add-account-claude", "add-account-codex", "add-account-gemini", "add-credit", "account-shortname": tab = .accounts
             case "settings-claude-apps", "settings-claude-apps-empty", "add-claude-app", "edit-claude-app", "add-claude-app-progress", "claude-app-permissions": tab = .claudeApps
             case "settings-about": tab = .about
             default: return
             }
             model.claudeApps.configureQA(target: kind)
             model.qaShowHiddenAccounts = kind == "settings-accounts-hidden"
+            model.qaSelectedAccountID = kind == "settings-accounts-selected" ? model.visibleAccounts.dropFirst().first?.id : nil
             showSettings(tab: tab)
             if kind == "api-credit-remove-alert" { model.removingCredit = model.credits.last }
             if kind == "add-account-claude" { model.accountSheet = .claude }
@@ -183,12 +190,36 @@ extension AppDelegate {
                 rep.size = view.bounds.size
                 view.cacheDisplay(in: view.bounds, to: rep)
                 try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
-                let overflow = qaOverflowCount(in: view)
+                let allowsScrolling = kind.hasPrefix("settings-") &&
+                    (settingsController?.measuredContentHeight ?? 0) > (settingsController?.maximumContentHeight ?? .infinity)
+                let overflow = qaOverflowCount(in: view, allowsOuterScrolling: allowsScrolling)
                 FileHandle.standardOutput.write(Data("QA-OVERFLOW \(kind) \(overflow)\n".utf8))
                 let size = "QA-SIZE \(kind) \(view.bounds.width) \(view.bounds.height) 2\n"
                 FileHandle.standardOutput.write(Data(size.utf8))
                 if kind.hasPrefix("settings-"), let height = settingsController?.measuredContentHeight {
                     FileHandle.standardOutput.write(Data("QA-CONTENT \(kind) \(height)\n".utf8))
+                    if let maximum = settingsController?.maximumContentHeight {
+                        FileHandle.standardOutput.write(Data("QA-MAX-CONTENT \(kind) \(maximum)\n".utf8))
+                    }
+                    if let viewport = settingsController?.viewportHeight {
+                        FileHandle.standardOutput.write(Data("QA-VIEWPORT \(kind) \(viewport)\n".utf8))
+                    }
+                }
+                if kind.hasPrefix("settings-accounts") {
+                    let usage = model.visibleAccounts
+                    let credits = model.credits
+                    var counts = [usage.count]
+                    for provider in [Provider.claude, .codex, .gemini] {
+                        counts.append(usage.filter { $0.provider == provider }.count)
+                    }
+                    counts.append(credits.count)
+                    for provider in ["anthropic", "openai"] {
+                        counts.append(credits.filter { $0.providerType == provider }.count)
+                    }
+                    counts.append(credits.filter { model.hasAdminKey(for: $0) }.count)
+                    counts.append(model.hiddenAccounts.count)
+                    counts.append(model.creditSnapshot.archived.count)
+                    FileHandle.standardOutput.write(Data("QA-ACCOUNTS \(kind) \(counts.map(String.init).joined(separator: " "))\n".utf8))
                 }
             }
         }
@@ -201,15 +232,26 @@ extension AppDelegate {
         FileHandle.standardOutput.write(Data(line.utf8))
     }
 
-    /// A fixed viewport alone is not a fit pass: inspect native form/list document extents too.
-    private func qaOverflowCount(in view: NSView) -> Int {
+    /// Only the outer form may scroll, and only after reaching the screen cap.
+    /// Inner overflow, horizontal overflow, and an ancestor clipping the viewport
+    /// always fail, even when the window's numeric dimensions appear correct.
+    private func qaOverflowCount(in view: NSView, allowsOuterScrolling: Bool, insideScroll: Bool = false) -> Int {
         guard !view.isHidden else { return 0 }
         var count = 0
-        if let scroll = view as? NSScrollView, let document = scroll.documentView,
-           document.bounds.height > scroll.contentView.bounds.height + 1 {
-            count += 1
+        let scroll = view as? NSScrollView
+        if let scroll, let document = scroll.documentView {
+            let viewport = scroll.contentView
+            if document.bounds.width > viewport.bounds.width + 1 { count += 1 }
+            if viewport.visibleRect.height + 1 < viewport.bounds.height { count += 1 }
+            if document.bounds.height > viewport.bounds.height + 1 {
+                let atScreenCap = viewport.bounds.height + 1 >= (settingsController?.maximumContentHeight ?? .infinity)
+                if insideScroll || !allowsOuterScrolling || !atScreenCap || !scroll.hasVerticalScroller { count += 1 }
+            }
         }
-        return count + view.subviews.reduce(0) { $0 + qaOverflowCount(in: $1) }
+        return count + view.subviews.reduce(0) {
+            $0 + qaOverflowCount(in: $1, allowsOuterScrolling: allowsOuterScrolling,
+                                 insideScroll: insideScroll || scroll != nil)
+        }
     }
 
     @objc private func finishQA() {

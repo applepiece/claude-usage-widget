@@ -38,21 +38,13 @@ private final class SettingsTabsController: NSTabViewController {
 
 /// Measure the intrinsic form height, including its margins. QA separately checks
 /// native scroll-document extents so a clipped form cannot pass on window size alone.
-private struct SettingsHeightKey: PreferenceKey {
-    static let defaultValue = CGRect.null
-    static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = value.union(nextValue()) }
-}
-
-extension View {
-    func measureSettingsPage() -> some View {
-        background(GeometryReader { geometry in
-            Color.clear.preference(key: SettingsHeightKey.self, value: geometry.frame(in: .named("settingsForm")))
-        })
-    }
+struct SettingsHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
 
 @MainActor
-final class SettingsWindowController: NSWindowController {
+final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private let model: AppModel
     private let tabs = SettingsTabsController()
     private var heights: [SettingsTab: CGFloat] = [:]
@@ -62,6 +54,15 @@ final class SettingsWindowController: NSWindowController {
     private var selected: SettingsTab = .general
 
     var measuredContentHeight: CGFloat? { heights[selected] }
+    var viewportHeight: CGFloat? {
+        tabs.tabViewItems[selected.rawValue].viewController?.view.bounds.height
+    }
+    var maximumContentHeight: CGFloat {
+        guard let window else { return 820 }
+        let visible = (window.screen ?? NSScreen.main)?.visibleFrame
+        let chrome = window.frame.height - window.contentLayoutRect.height
+        return max(1, (visible?.height ?? 900) - chrome - 80)
+    }
 
     init(model: AppModel) {
         self.model = model
@@ -70,6 +71,7 @@ final class SettingsWindowController: NSWindowController {
         window.isReleasedWhenClosed = false
         window.title = SettingsTab.general.title
         super.init(window: window)
+        window.delegate = self
         if !model.isQA {
             restoredPosition = window.setFrameUsingName("ClaudeUsage.Settings")
             window.setFrameAutosaveName("ClaudeUsage.Settings")
@@ -80,9 +82,9 @@ final class SettingsWindowController: NSWindowController {
             let content = SettingsContent(tab: tab, model: model)
                 .defaultAppStorage(model.preferences.defaults)
                 .frame(width: SettingsGeometry.width)
-                .onPreferenceChange(SettingsHeightKey.self) { [weak self] bounds in
-                    guard !bounds.isNull, bounds.height.isFinite else { return }
-                    Task { @MainActor [weak self] in self?.contentMeasured(bounds.height, tab: tab) }
+                .onPreferenceChange(SettingsHeightKey.self) { [weak self] height in
+                    guard height.isFinite else { return }
+                    Task { @MainActor [weak self] in self?.contentMeasured(height, tab: tab) }
                 }
             let host = NSHostingController(rootView: content)
             // The window controls sizing; each page reports its intrinsic form height.
@@ -98,6 +100,8 @@ final class SettingsWindowController: NSWindowController {
     }
 
     required init?(coder: NSCoder) { nil }
+
+    func windowDidChangeScreen(_ notification: Notification) { resize(animated: false) }
 
     func show(tab: SettingsTab? = nil) {
         guard let window else { return }
@@ -142,15 +146,16 @@ final class SettingsWindowController: NSWindowController {
         guard let window else { return }
         let visible = (window.screen ?? NSScreen.main)?.visibleFrame
         let chrome = window.frame.height - window.contentLayoutRect.height
-        let maximum = max(240, (visible?.height ?? 900) - chrome - 40)
-        let height = min(heights[selected] ?? 360, maximum)
+        let height = min(heights[selected] ?? 360, maximumContentHeight)
         // Include the toolbar above the consistently wide page and preserve
         // the window's top edge while animating between tabs.
         var frame = window.frame
         let newHeight = height + chrome
         frame.origin.y += frame.height - newHeight
         frame.size = NSSize(width: SettingsGeometry.width, height: newHeight)
-        if let visible, frame.minY < visible.minY { frame.origin.y = visible.minY }
+        if let visible {
+            frame.origin.y = max(visible.minY, min(frame.origin.y, visible.maxY - frame.height))
+        }
         window.setFrame(frame, display: true,
                         animate: animated && !model.isQA && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
     }

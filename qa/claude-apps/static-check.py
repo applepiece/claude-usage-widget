@@ -35,7 +35,7 @@ for key in keys:
 link = root / 'Sources/ClaudeUsage/Localizable.xcstrings'
 assert link.is_symlink() and link.resolve() == root / 'Resources/Localizable.xcstrings'
 assert 'MARKETING_VERSION = 3.8.0' in (root / 'Config/Shared.xcconfig').read_text()
-assert 'CURRENT_PROJECT_VERSION = 381' in (root / 'Config/Shared.xcconfig').read_text()
+assert 'CURRENT_PROJECT_VERSION = 383' in (root / 'Config/Shared.xcconfig').read_text()
 assert 'SERVER_VERSION = "3.8.0"' in (root / 'server.py').read_text()
 assert 'settings-claude-apps' in (root / 'Sources/ClaudeUsage/Debug/QAOptions.swift').read_text()
 assert 'claude-app-permissions' in (root / 'Sources/ClaudeUsage/Debug/QAOptions.swift').read_text()
@@ -53,4 +53,4 @@ for path in files:
 font = (root / 'Resources/Fonts/remixicon.ttf').read_bytes()
 original = Path('/Users/heng/opt/pulse/node_modules/remixicon/fonts/remixicon.ttf').read_bytes()
 assert hashlib.sha256(font).digest() == hashlib.sha256(original).digest()
-print(f'Static checks passed: {len(keys)} localized keys (English/Thai), 24 glyphs, version 3.8.0/381, font copy, CLI order, symlink.')
+print(f'Static checks passed: {len(keys)} localized keys (English/Thai), 24 glyphs, version 3.8.0/383, font copy, CLI order, symlink.')

@@ -47,6 +47,14 @@ def main():
         source = path.read_text()
         for obsolete in ('SettingsGroup', 'SettingsHelp', 'Tip:', '.shadow(', 'plus.circle.fill', 'minus.circle.fill'):
             assert obsolete not in source, (path, obsolete)
+    assert 'settingsList(' not in layout and '.scrollDisabled(true)' not in layout
+    form = layout[layout.index('struct SettingsForm<'):layout.index('private struct SettingsFormLayout')]
+    assert '.controlSize(.small)' not in form
+    for name in ('AccountsSettings', 'ClaudeAppsSettings', 'SettingsViews'):
+        source = (ROOT / f'Sources/ClaudeUsage/Settings/{name}.swift').read_text()
+        assert 'List(selection:' not in source and '.settingsList(' not in source
+    accounts = (ROOT / 'Sources/ClaudeUsage/Settings/AccountsSettings.swift').read_text()
+    assert '.font(.callout)' not in accounts and '.font(.footnote)' not in accounts
     model = (ROOT / 'Sources/ClaudeUsage/App/AppModel.swift').read_text()
     assert 'self.adminKeys = isQA ? nil :' in model
     assert 'guard !isQA else { return }' in model
@@ -54,7 +62,7 @@ def main():
     assert 'adminKey' not in draft and 'admin_key' not in draft
     qa = (ROOT / 'Sources/ClaudeUsage/Debug/QAOptions.swift').read_text()
     routes = (ROOT / 'qa/settings-fit.py').read_text()
-    for route in ('add-api-credit', 'api-credit-remove-alert', 'settings-accounts-hidden'):
+    for route in ('add-api-credit', 'api-credit-remove-alert', 'settings-accounts-hidden', 'settings-accounts-selected'):
         assert route in qa and route in routes, route
     print(f'Native Settings source checks passed; {len(localized_keys())} English/Thai keys verified.')
 

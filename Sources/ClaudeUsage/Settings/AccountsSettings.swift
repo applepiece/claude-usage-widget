@@ -19,24 +19,8 @@ struct AccountsSettings: View {
         model.hiddenCredits.count + model.creditSnapshot.archived.count
     }
 
-    private var usageLimit: Int {
-        model.visibleAccounts.count + model.credits.count > 8 ? max(3, 8 - min(5, model.credits.count)) : 8
-    }
-    private var creditLimit: Int {
-        model.visibleAccounts.count + model.credits.count > 8 ? max(3, 8 - min(5, model.visibleAccounts.count)) : 8
-    }
-    private var hiddenUsageRowCount: Int { model.hiddenAccounts.isEmpty ? 0 : 1 }
-    private var hiddenCreditRowCount: Int { hiddenCount == 0 ? 0 : 1 }
-
-    /// Expanded restore rows belong to the final list row, so their height must
-    /// be included in the list's document rather than added below its controls.
-    private func restoreHeight(count: Int, expanded: Bool) -> CGFloat {
-        guard expanded, count > 0 else { return 0 }
-        return CGFloat(min(count, 2)) * 22 + 2 + (count > 2 ? 30 : 0)
-    }
-
     var body: some View {
-        SettingsForm {
+        SettingsForm(clearSelection: clearSelection) {
             Section {
                 VStack(spacing: 4) {
                     SettingsControl(title: "Primary account") {
@@ -54,28 +38,35 @@ struct AccountsSettings: View {
                         }.labelsHidden().disabled(model.visibleAccounts.isEmpty)
                     }
                 }
-            } header: { Text("Menu bar shows").font(.body).fontWeight(.regular) }
-            Section {
-                VStack(spacing: 0) {
-                    List(selection: $selectedAccount) {
-                        ForEach(model.visibleAccounts, id: \.id) { account in
-                            usageRow(account).tag(account.id)
-                                .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+            } header: { Text("Menu bar shows") }
+            Section("Usage accounts") {
+                SettingsList {
+                    ForEach(model.visibleAccounts, id: \.id) { account in
+                        SettingsSelectableRow(isSelected: selectedAccount == account.id, select: {
+                            selectedAccount = selectedAccount == account.id ? nil : account.id
+                            selectedCredit = nil
+                        }) {
+                            SettingsListRow(separator: account.id != model.visibleAccounts.first?.id) {
+                                usageRow(account)
+                            }
                         }
-                        if !model.hiddenAccounts.isEmpty {
-                            DisclosureGroup("Hidden accounts (\(model.hiddenAccounts.count))", isExpanded: $hiddenUsageExpanded) {
-                                SettingsPages(items: model.hiddenAccounts, id: \.id, pageSize: 2) { account in
+                    }
+                    if !model.hiddenAccounts.isEmpty {
+                        SettingsListDisclosure(title: "Hidden accounts (\(model.hiddenAccounts.count))",
+                                               isExpanded: $hiddenUsageExpanded,
+                                               separator: !model.visibleAccounts.isEmpty) {
+                            ForEach(model.hiddenAccounts, id: \.id) { account in
+                                SettingsListRow(separator: true) {
                                     HStack {
-                                        Text(verbatim: account.label).lineLimit(1)
+                                        Text(verbatim: account.label)
                                         Spacer()
                                         Button("Restore") { model.setHidden(false, accountID: account.id) }
-                                    }.frame(height: 22)
-                                }.listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
-                            }.listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+                                    }
+                                }
+                            }
                         }
-                    }.settingsList(count: model.visibleAccounts.count + hiddenUsageRowCount,
-                                   limit: usageLimit + hiddenUsageRowCount, rowHeight: 22,
-                                   additionalHeight: restoreHeight(count: model.hiddenAccounts.count, expanded: hiddenUsageExpanded))
+                    }
+                } buttons: {
                     SettingsListButtons(add: {
                         Menu("Add", systemImage: "plus") {
                             Button("Claude…") { model.accountSheet = .claude }
@@ -86,29 +77,33 @@ struct AccountsSettings: View {
                         removingAccount = model.visibleAccounts.first { $0.id == selectedAccount }
                     })
                 }
-            } header: { Text("Usage accounts").font(.body).fontWeight(.regular) }
-            Section {
-                VStack(spacing: 0) {
-                    List(selection: $selectedCredit) {
-                        ForEach(model.credits) { provider in
-                            creditRow(provider).tag(provider.id)
-                                .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+            }
+            Section("API credit accounts") {
+                SettingsList {
+                    ForEach(model.credits) { provider in
+                        SettingsSelectableRow(isSelected: selectedCredit == provider.id, select: {
+                            selectedCredit = selectedCredit == provider.id ? nil : provider.id
+                            selectedAccount = nil
+                        }) {
+                            SettingsListRow(separator: provider.id != model.credits.first?.id) {
+                                creditRow(provider)
+                            }
                         }
-                        if hiddenCount > 0 {
-                            DisclosureGroup("Hidden and archived (\(hiddenCount))", isExpanded: $hiddenExpanded) {
-                                hiddenRows.listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
-                            }.listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+                    }
+                    if hiddenCount > 0 {
+                        SettingsListDisclosure(title: "Hidden and archived (\(hiddenCount))", isExpanded: $hiddenExpanded,
+                                               separator: !model.credits.isEmpty) {
+                            hiddenRows
                         }
-                    }.settingsList(count: model.credits.count + hiddenCreditRowCount,
-                                   limit: creditLimit + hiddenCreditRowCount, rowHeight: 22,
-                                   additionalHeight: restoreHeight(count: hiddenCount, expanded: hiddenExpanded))
+                    }
+                } buttons: {
                     SettingsListButtons(add: {
                         Button("Add", systemImage: "plus") { model.accountSheet = .credit }
                     }, canRemove: model.credits.contains { $0.id == selectedCredit }, remove: {
                         model.removingCredit = model.credits.first { $0.id == selectedCredit }
                     })
                 }
-            } header: { Text("API credit accounts").font(.body).fontWeight(.regular) }
+            }
             Section {
                 HStack {
                     Text(verbatim: model.machineLogin?.email ?? String(localized: "Not signed in"))
@@ -120,11 +115,21 @@ struct AccountsSettings: View {
                         Button("Sign Out…", role: .destructive, action: model.signOut)
                     }
                 }
-            } header: { Text("This Mac's Claude Code login").font(.body).fontWeight(.regular) }
+            } header: { Text("This Mac's Claude Code login") }
             if let serverError { Section { SettingsError(message: serverError) } }
         }
         .disabled(saving)
-        .onAppear { hiddenExpanded = model.qaShowHiddenAccounts }
+        .onAppear {
+            hiddenExpanded = model.qaShowHiddenAccounts
+            hiddenUsageExpanded = model.qaShowHiddenAccounts
+            selectedAccount = model.qaSelectedAccountID
+        }
+        .onChange(of: model.visibleAccounts.map(\.id)) { _, ids in
+            if let selectedAccount, !ids.contains(selectedAccount) { self.selectedAccount = nil }
+        }
+        .onChange(of: model.credits.map(\.id)) { _, ids in
+            if let selectedCredit, !ids.contains(selectedCredit) { self.selectedCredit = nil }
+        }
         .sheet(item: Binding(get: { model.accountSheet }, set: { model.accountSheet = $0 })) { kind in
             AccountManagementSheet(kind: kind, model: model)
         }
@@ -170,12 +175,17 @@ struct AccountsSettings: View {
         }
     }
 
+    private func clearSelection() {
+        selectedAccount = nil
+        selectedCredit = nil
+    }
+
     private func usageRow(_ account: UsageAccount) -> some View {
         HStack(spacing: 8) {
             Text(verbatim: account.label).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-            Text(verbatim: account.providerName).frame(width: 70, alignment: .leading)
+            Text(verbatim: account.providerName).settingsSecondaryColumn().frame(width: 70, alignment: .leading)
             if let attention = SettingsAttention(account.state) {
-                Text(verbatim: attention.title).foregroundStyle(attention == .error ? Color.red : .secondary)
+                Text(verbatim: attention.title).settingsRowForeground(attention == .error ? .red : .secondary)
                     .lineLimit(1)
             }
             SettingsActions {
@@ -195,15 +205,15 @@ struct AccountsSettings: View {
         HStack(spacing: 6) {
             Text(verbatim: provider.label).lineLimit(1).truncationMode(.middle)
                 .frame(maxWidth: .infinity, alignment: .leading).help(provider.label)
-            Text(provider.providerType == "openai" ? "OpenAI" : "Anthropic").font(.callout)
+            Text(provider.providerType == "openai" ? "OpenAI" : "Anthropic").settingsSecondaryColumn()
                 .frame(width: 67, alignment: .leading)
             Text(verbatim: provider.hasBalance ? CreditSettingsFormatting.balance(provider.remaining, estimated: provider.estimated == true || provider.spendSource == .ledgerPartial) : String(localized: "Error"))
-                .monospacedDigit().foregroundStyle(provider.hasBalance ? Color.primary : .red)
+                .monospacedDigit().settingsRowForeground(provider.hasBalance ? .primary : .red)
                 .frame(width: 84, alignment: .trailing)
             Text(verbatim: CreditSettingsFormatting.expiry(provider) ?? "—")
-                .font(.footnote).lineLimit(1).frame(width: 100, alignment: .trailing)
+                .settingsSecondaryColumn().lineLimit(1).frame(width: 118, alignment: .trailing)
             Text(model.hasAdminKey(for: provider) ? String(localized: "Auto") : "")
-                .font(.footnote).lineLimit(1).frame(width: 52)
+                .lineLimit(1).frame(width: 44)
             SettingsActions {
                 Button("Update Balance…") { model.updateBalance(provider) }
                 Button("Set Admin Key…") { editingKey = provider }.disabled(provider.ledgerAccount == nil)
@@ -235,12 +245,14 @@ struct AccountsSettings: View {
                 save(.restoreCredit(provider.id))
             }
         }
-        return SettingsPages(items: rows, id: \.id, pageSize: 2) { row in
-            HStack {
-                Text(verbatim: row.label).lineLimit(1)
-                Spacer()
-                Button("Restore", action: row.restore)
-            }.frame(height: 22)
+        return ForEach(rows) { row in
+            SettingsListRow(separator: true) {
+                HStack {
+                    Text(verbatim: row.label)
+                    Spacer()
+                    Button("Restore", action: row.restore)
+                }
+            }
         }
     }
 

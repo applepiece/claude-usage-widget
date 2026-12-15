@@ -1,4 +1,4 @@
-# Claude Apps · 3.8.0 (381)
+# Claude Apps · 3.8.0 (383)
 
 Settings → **Claude Apps**, after Accounts, manages independent copies of Claude
 Desktop. Add an app, choose a name/profile ID, a Remixicon symbol or one or two
@@ -333,9 +333,13 @@ run during this restricted implementation session.
 
 ## Native Settings QA (Brief 5)
 
-All six tabs use grouped forms at 640 pt wide, with intrinsic content heights instead of estimated viewports. Accounts use compact rows with restore disclosures at the end of each list. Account and Layout actions use accessible ellipsis-circle menus; Layout supports native drag reordering. The API credit sheet uses three grouped sections at 520 pt wide, with an inline field-style expiry picker and a monthly amount row only when renewal is on. Settings keys, including Accounts and API credit controls, have English and Thai translations. `qa/settings-native.py` checks these source/localization contracts without starting an app.
+All six tabs use grouped forms at 640 pt wide. Each Accounts and Layout list occupies one Form row, with a zero-spacing stack of 24 pt entries and inset 1 px separators inside a native-style border. Hidden-account disclosure headers and restore entries use the same height. The + / − controls sit directly below the list in the same Section. There is no inner scroll view or row cap. Claude Apps retains its single-line section rows. Click a row to select it, click it again or empty form space to clear selection, or press Escape. Selection fills the row with 5 pt corners, white text and the system accent colour; an inactive window uses system unemphasized selection colours. Provider and expiry columns use secondary colour at the same text size; balances align right with monospaced digits. Section headers retain native styling.
 
-`qa/settings-fit.sh` now covers 19 routes in both appearances, including `add-api-credit` (the `add-credit` alias remains), `api-credit-remove-alert`, and `settings-accounts-hidden`. QA mode has no Admin key store and performs no key reads, writes, or management requests. The snapshot protocol requires build 381 and reports native scroll-document overflow as well as window dimensions, so a fixed frame cannot hide clipped form content. Tabs must fit within 640 × 560 pt; both API credit sheet routes must fit 520 × 460 pt. Other sheets retain the 600 × 480 pt limit.
+The form is measured at its natural height before being placed in the window's available height. The whole window is limited to the screen's visible height minus 80 pt, including its toolbar. Only the outer form scrolls when content exceeds that limit. Layout drag/drop preserves the existing insertion-offset persistence helper and Move Up/Down actions. The API credit sheet remains 520 pt wide with three grouped sections, an inline field-style expiry picker, and a monthly amount row only when renewal is on.
+
+`qa/settings-fit.sh` covers 20 routes in light and dark, including `settings-accounts-selected` with the second usage row selected. Each Accounts route has seven visible usage accounts (three Claude, two Codex, two Gemini), four credit accounts (three Anthropic, one OpenAI), one fake Auto tag, one hidden usage account, and one archived credit. The hidden route expands both disclosures. All identities are fixtures. QA mode has no Admin key store and performs no key reads, writes, or management requests.
+
+The snapshot protocol requires build 383, exact sample counts, native viewport and screen-limit metadata, and zero unexpected overflow. Accounts and Accounts Selected must be at most 640 pt tall; Accounts Hidden must be at most 680 pt. Outer scrolling passes only when the screen limit is reached and the route stays within its height limit; nested scrolling, horizontal overflow and clipped viewports fail. Other sample tabs retain the 640 × 560 pt check, API credit sheets the 520 × 460 pt check, and other sheets the 600 × 480 pt check. `qa/settings-native.py` validates source/localization contracts, and `qa/test-settings-fit.py` tests the snapshot checker with synthetic fixtures, without launching an app.
 
 Run outside the sandbox, once GUI launches are authorized:
 

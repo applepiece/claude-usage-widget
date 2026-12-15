@@ -170,6 +170,8 @@ translations.update({
 
 # Brief 5: native grouped Settings, account management, and local Admin keys.
 translations.update({
+    "Expanded": "ขยายแล้ว",
+    "Collapsed": "ยุบแล้ว",
     "Folder": "โฟลเดอร์",
     "Source code": "ซอร์สโค้ด",
     "Show Details": "แสดงรายละเอียด",

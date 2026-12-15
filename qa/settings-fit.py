@@ -12,6 +12,7 @@ ROUTES = (
     "claude-app-permissions", "add-account-claude", "add-account-codex",
     "add-account-gemini", "add-credit", "account-shortname",
     "add-api-credit", "api-credit-remove-alert", "settings-accounts-hidden",
+    "settings-accounts-selected",
 )
 
 
@@ -21,10 +22,10 @@ def check_snapshot(directory, route, appearance):
     try:
         log = stem.with_suffix(".log").read_text()
         assert re.search(rf"^QA-READY \d+ {re.escape(route)}$", log, re.M), "missing QA-READY"
-        assert "QA-VERSION 3.8.0 381\n" in log, "build a 3.8.0 (381) app first"
+        assert "QA-VERSION 3.8.0 383\n" in log, "build a 3.8.0 (383) app first"
         overflow = re.search(rf"^QA-OVERFLOW {re.escape(route)} (\d+)$", log, re.M)
         assert overflow, "missing native form/list overflow metadata"
-        assert int(overflow[1]) == 0, "native form or list content is clipped or scrolls"
+        assert int(overflow[1]) == 0, "native form content is clipped or an inner view scrolls"
         size = re.search(rf"^QA-SIZE {re.escape(route)} ([\d.]+) ([\d.]+) 2$", log, re.M)
         assert size, "missing 2× point-size metadata"
         point_width, point_height = map(float, size.groups())
@@ -35,11 +36,24 @@ def check_snapshot(directory, route, appearance):
         width, height = pixels_wide / 2, pixels_high / 2
         assert (pixels_wide, pixels_high) == (math.ceil(point_width * 2), math.ceil(point_height * 2)), "PNG scale mismatch"
         if route.startswith("settings-"):
-            limit = 640 if route.startswith("settings-accounts") else 560  # Accounts may grow; still fits a 13" Air
-            assert width == 640 and 0 < height <= limit, f"tab exceeds 640 × {limit} pt"
+            accounts = route.startswith("settings-accounts")
+            assert width == 640 and height > 0, "tab must be 640 pt wide with positive height"
+            height_limit = 820 if route == "settings-accounts-hidden" else 780 if accounts else 560  # 7+4 real rows; fits a 13" Air
+            assert height <= height_limit, f"tab exceeds 640 × {height_limit} pt"
             content = re.search(rf"^QA-CONTENT {re.escape(route)} ([\d.]+)$", log, re.M)
             assert content, "missing intrinsic page height"
-            assert 0 < float(content[1]) <= min(limit, point_height) + 0.5, "page content is clipped"
+            maximum = re.search(rf"^QA-MAX-CONTENT {re.escape(route)} ([\d.]+)$", log, re.M)
+            assert maximum, "missing screen height limit"
+            viewport = re.search(rf"^QA-VIEWPORT {re.escape(route)} ([\d.]+)$", log, re.M)
+            assert viewport, "missing form viewport height"
+            natural, cap = float(content[1]), float(maximum[1])
+            assert natural > 0 and cap > 0, "invalid content height"
+            expected = min(natural, cap)
+            assert abs(float(viewport[1]) - expected) <= 1, "form is clipped or exceeds its content/screen limit"
+            assert float(viewport[1]) <= point_height + 0.5, "viewport is clipped by the window"
+            if accounts:
+                counts = re.search(rf"^QA-ACCOUNTS {re.escape(route)} ([\d ]+)$", log, re.M)
+                assert counts and list(map(int, counts[1].split())) == [7, 3, 2, 2, 4, 3, 1, 1, 1, 1], "incorrect Accounts sample counts"
         elif route in ("add-credit", "add-api-credit"):
             assert width == 520 and 0 < height <= 460, "API credit sheet exceeds 520 × 460 pt"
         else:

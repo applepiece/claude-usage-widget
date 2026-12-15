@@ -5,28 +5,186 @@ enum SettingsGeometry {
     static let width: CGFloat = 640
 }
 
-/// Let the grouped form report its full content height, including native margins
-/// and footers. The window measures this before applying the screen's height limit.
+/// Measure the form with an unconstrained height, but give its native scroll view
+/// only the available window height. No second scroll view or row-height estimate.
 struct SettingsForm<Content: View>: View {
+    var clearSelection: () -> Void = {}
+    @ViewBuilder var content: Content
+    @State private var naturalHeight: CGFloat = 0
+
+    var body: some View {
+        SettingsFormLayout(measured: { height in
+            if abs(naturalHeight - height) > 0.5 { naturalHeight = height }
+        }) {
+            Form { content }
+                .formStyle(.grouped)
+                .contentShape(Rectangle())
+                .onTapGesture(perform: clearSelection)
+                .onExitCommand(perform: clearSelection)
+        }
+        .preference(key: SettingsHeightKey.self, value: naturalHeight)
+    }
+}
+
+private struct SettingsFormLayout: Layout {
+    let measured: @MainActor (CGFloat) -> Void
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let form = subviews.first else { return .zero }
+        let width = proposal.width ?? SettingsGeometry.width
+        let natural = form.sizeThatFits(ProposedViewSize(width: width, height: nil))
+        return CGSize(width: width, height: min(natural.height, proposal.height ?? natural.height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let form = subviews.first else { return }
+        // Publish only for the actual placement width, not speculative layout probes.
+        let natural = form.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
+        if natural.height.isFinite, natural.height > 0 {
+            Task { @MainActor in measured(natural.height) }
+        }
+        form.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(bounds.size))
+    }
+}
+
+/// Keep a bordered list and its controls in one Form row so grouped-form
+/// padding is applied once, rather than around every item.
+struct SettingsList<Content: View, Buttons: View>: View {
+    @ViewBuilder var content: Content
+    @ViewBuilder var buttons: Buttons
+    @Environment(\.displayScale) private var displayScale
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            VStack(spacing: 0) { content }
+                .background(Color(nsColor: .controlBackgroundColor))
+                .clipShape(RoundedRectangle(cornerRadius: 5))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 5)
+                        .strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1 / displayScale)
+                        .allowsHitTesting(false)
+                }
+            buttons
+        }
+    }
+}
+
+/// Separators are overlays so each item, including restore and disclosure
+/// rows, occupies exactly 24 points at either display scale.
+struct SettingsListRow<Content: View>: View {
+    var separator = false
+    @ViewBuilder var content: Content
+    @Environment(\.displayScale) private var displayScale
+
+    var body: some View {
+        content
+            .lineLimit(1)
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(height: 24)
+            .overlay(alignment: .top) {
+                if separator {
+                    Color(nsColor: .separatorColor).frame(height: 1 / displayScale)
+                        .padding(.horizontal, 8).allowsHitTesting(false)
+                }
+            }
+    }
+}
+
+/// A disclosure's label and children use the same compact rows as the list.
+struct SettingsListDisclosure<Content: View>: View {
+    let title: LocalizedStringKey
+    @Binding var isExpanded: Bool
+    var separator = true
     @ViewBuilder var content: Content
 
     var body: some View {
-        Form { content }
-            .formStyle(.grouped)
-            .scrollDisabled(true)
-            .controlSize(.small)
-            .fixedSize(horizontal: false, vertical: true)
+        VStack(spacing: 0) {
+            SettingsListRow(separator: separator) {
+                Button {
+                    isExpanded.toggle()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                            .frame(width: 10).foregroundStyle(.secondary).accessibilityHidden(true)
+                        Text(title)
+                        Spacer(minLength: 0)
+                    }.contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text(title))
+                .accessibilityValue(isExpanded ? Text("Expanded") : Text("Collapsed"))
+            }
+            if isExpanded { content }
+        }
+    }
+}
+
+/// The row owns its click gesture, so the form's empty-space gesture cannot
+/// immediately clear a selection. Controls within the row keep their own actions.
+struct SettingsSelectableRow<Content: View>: View {
+    let isSelected: Bool
+    let select: () -> Void
+    @ViewBuilder var content: Content
+    @FocusState private var focused: Bool
+    @Environment(\.controlActiveState) private var controlActiveState
+
+    private var selectionColor: Color {
+        controlActiveState == .inactive ? Color(nsColor: .unemphasizedSelectedContentBackgroundColor) : .accentColor
+    }
+
+    var body: some View {
+        content
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
+            .settingsRowForeground()
+            .environment(\.settingsRowSelected, isSelected)
+            .background {
+                if isSelected { RoundedRectangle(cornerRadius: 5).fill(selectionColor) }
+            }
+            .contentShape(Rectangle())
+            .focusable()
+            .focusEffectDisabled()
+            .focused($focused)
+            .onTapGesture { focused = true; select() }
+            .onKeyPress(.space) { select(); return .handled }
+            .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+            .accessibilityAction { select() }
+    }
+}
+
+private struct SettingsRowSelectedKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var settingsRowSelected: Bool {
+        get { self[SettingsRowSelectedKey.self] }
+        set { self[SettingsRowSelectedKey.self] = newValue }
+    }
+}
+
+private struct SettingsRowForeground: ViewModifier {
+    let normal: Color
+    @Environment(\.settingsRowSelected) private var selected
+    @Environment(\.controlActiveState) private var controlActiveState
+
+    private var color: Color {
+        guard selected else { return normal }
+        return controlActiveState == .inactive ? Color(nsColor: .unemphasizedSelectedTextColor) : .white
+    }
+
+    func body(content: Content) -> some View {
+        content.foregroundStyle(color)
     }
 }
 
 extension View {
-    func settingsList(count: Int, limit: Int, rowHeight: CGFloat, additionalHeight: CGFloat = 0) -> some View {
-        self.environment(\.defaultMinListRowHeight, rowHeight)
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            .scrollDisabled(count <= limit)
-            .frame(height: CGFloat(max(1, min(count, limit))) * (rowHeight + 2) + 4 + additionalHeight)
+    func settingsRowForeground(_ normal: Color = .primary) -> some View {
+        modifier(SettingsRowForeground(normal: normal))
     }
+
+    func settingsSecondaryColumn() -> some View { settingsRowForeground(.secondary) }
 }
 
 /// All right-hand form controls share one column, including toggles.
@@ -69,7 +227,7 @@ struct SettingsListButtons<Add: View>: View {
                 Button("Remove", systemImage: "minus", action: remove).disabled(!canRemove)
             }.fixedSize()
             Spacer()
-        }.controlSize(.small)
+        }
     }
 }
 

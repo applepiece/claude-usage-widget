@@ -36,26 +36,26 @@ struct ClaudeAppsSettings: View {
     }
 
     var body: some View {
-        SettingsForm {
+        SettingsForm(clearSelection: { selected = nil }) {
             Section {
-                VStack(spacing: 4) {
-                    HStack {
-                        Text("Name").frame(maxWidth: .infinity, alignment: .leading)
-                        Text("Menu bar").frame(width: 68)
-                        Text("Open").frame(width: 64)
-                        Text("Actions").frame(width: 72)
-                    }.font(.footnote)
-                    List(selection: $selected) {
-                        ForEach(model.rows) { row in
-                            ClaudeAppSettingsRow(model: model, row: row, remove: { removing = $0 })
-                                .tag(row.id).listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
-                        }
-                    }.settingsList(count: model.rows.count, limit: 5, rowHeight: 52)
-                    SettingsListButtons(add: {
-                        Button("New App…", systemImage: "plus") { model.showAddSheet = true }
-                    }, canRemove: selectedProfile != nil, remove: { removing = selectedProfile })
+                ForEach(model.rows) { row in
+                    SettingsSelectableRow(isSelected: selected == row.id, select: {
+                        selected = selected == row.id ? nil : row.id
+                    }) {
+                        ClaudeAppSettingsRow(model: model, row: row, remove: { removing = $0 })
+                    }
                 }
-            } header: { Text("Apps") }
+                SettingsListButtons(add: {
+                    Button("New App…", systemImage: "plus") { model.showAddSheet = true }
+                }, canRemove: selectedProfile != nil, remove: { removing = selectedProfile })
+            } header: {
+                HStack {
+                    Text("Apps").frame(maxWidth: .infinity, alignment: .leading)
+                    Text("Menu bar").frame(width: 68)
+                    Text("Open").frame(width: 64)
+                    Text("Actions").frame(width: 56)
+                }
+            }
             Section {
                 DisclosureGroup("Advanced", isExpanded: $advanced) {
                     VStack(alignment: .leading, spacing: 8) {
@@ -122,15 +122,14 @@ private struct ClaudeAppSettingsRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            ClaudeAppArtwork(image: model.icons[row.id] ?? model.icons["main"], size: 36)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(verbatim: row.name).lineLimit(1).help(row.name)
-                if let status { Text(verbatim: status).font(.footnote).lineLimit(1) }
-            }.frame(maxWidth: .infinity, alignment: .leading)
+            ClaudeAppArtwork(image: model.icons[row.id] ?? model.icons["main"], size: 20)
+            Text(verbatim: row.name).lineLimit(1).help(row.name)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if let status { Text(verbatim: status).settingsSecondaryColumn().lineLimit(1) }
             Toggle("Menu bar", isOn: Binding(get: { row.menuBarEnabled }, set: { value in
                 Task { await model.setMenuBar(value, row: row) }
             }))
-            .labelsHidden().toggleStyle(.switch).controlSize(.mini).frame(width: 68)
+            .labelsHidden().toggleStyle(.switch).controlSize(.small).frame(width: 68)
             .disabled(row.error != nil || row.dataDirectory == nil)
             if let legacy = row.legacy {
                 Button("Convert") { Task { await model.convert(legacy) } }
@@ -140,7 +139,7 @@ private struct ClaudeAppSettingsRow: View {
                     Task { await model.open(row.profile) }
                 }.frame(width: 64)
             }
-            Menu {
+            SettingsActions {
                 if let error = row.error { Text(verbatim: error) }
                 if model.restartNeeded.contains(row.id) {
                     Button("Restart to apply") { Task { await model.restart(row) } }
@@ -156,10 +155,9 @@ private struct ClaudeAppSettingsRow: View {
                     else if !model.isQA { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: row.bundlePath)]) }
                 }
                 Button("Open Sign-in Folder") { model.showSignInFolder(row) }
-            } label: { Text("…") }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 72)
+            }.frame(width: 56)
             .accessibilityLabel(Text("App actions"))
-        }.frame(height: 52)
+        }
     }
 
     private var status: String? {

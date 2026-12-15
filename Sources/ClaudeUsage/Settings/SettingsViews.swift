@@ -19,10 +19,7 @@ struct SettingsContent: View {
             case .about: AboutSettings()
             }
         }
-        .fixedSize(horizontal: false, vertical: true)
-        .measureSettingsPage()
         .frame(maxHeight: .infinity, alignment: .top)
-        .coordinateSpace(name: "settingsForm")
     }
 }
 
@@ -146,22 +143,35 @@ private struct LayoutSettings: View {
     private var available: [UsageMetric] { UsageMetric.available(in: model.visibleAccounts).filter { !slots.contains($0) } }
 
     var body: some View {
-        SettingsForm {
+        SettingsForm(clearSelection: { selected = nil }) {
             Section {
-                VStack(spacing: 4) {
-                    List(selection: $selected) {
-                        ForEach(slots, id: \.self) { metric in
-                            HStack {
-                                Text(verbatim: metric.title)
-                                Spacer()
-                                SettingsActions {
-                                    Button("Move Up") { move(metric, by: -1) }.disabled(slots.first == metric)
-                                    Button("Move Down") { move(metric, by: 1) }.disabled(slots.last == metric)
-                                    Button("Remove…", role: .destructive) { removing = metric }.disabled(slots.count <= 1)
+                SettingsList {
+                    ForEach(slots, id: \.self) { metric in
+                        SettingsSelectableRow(isSelected: selected == metric, select: {
+                            selected = selected == metric ? nil : metric
+                        }) {
+                            SettingsListRow(separator: metric != slots.first) {
+                                HStack {
+                                    Text(verbatim: metric.title)
+                                    Spacer()
+                                    SettingsActions {
+                                        Button("Move Up") { move(metric, by: -1) }.disabled(slots.first == metric)
+                                        Button("Move Down") { move(metric, by: 1) }.disabled(slots.last == metric)
+                                        Button("Remove…", role: .destructive) { removing = metric }.disabled(slots.count <= 1)
+                                    }
                                 }
-                            }.tag(metric).listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
-                        }.onMove(perform: model.moveBars)
-                    }.settingsList(count: slots.count, limit: 3, rowHeight: 26)
+                            }
+                        }
+                        .draggable(metric.raw)
+                        .dropDestination(for: String.self) { values, location in
+                            guard let value = values.first, let source = slots.firstIndex(where: { $0.raw == value }),
+                                  let target = slots.firstIndex(of: metric) else { return false }
+                            model.moveBars(fromOffsets: IndexSet(integer: source),
+                                           toOffset: target + (location.y >= 12 ? 1 : 0))
+                            return true
+                        }
+                    }
+                } buttons: {
                     SettingsListButtons(add: {
                         Menu("Add", systemImage: "plus") {
                             ForEach(available, id: \.self) { metric in
@@ -291,7 +301,7 @@ struct AccountShortNamePopover: View {
 @MainActor
 private struct AboutSettings: View {
     private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "3.8.0" }
-    private var build: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "381" }
+    private var build: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "383" }
     var body: some View {
         SettingsForm {
             Section {
@@ -301,7 +311,7 @@ private struct AboutSettings: View {
                     Text("Version \(version) (\(build))")
                     Link("Source code", destination: AppURLs.sourceCode)
                     Text("Reads usage limits from Anthropic, OpenAI and Google. Sends nothing anywhere else.")
-                        .font(.callout).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                        .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
                 }.frame(maxWidth: .infinity)
             }
         }

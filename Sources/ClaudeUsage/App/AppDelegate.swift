@@ -70,12 +70,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             accounts = qa.accounts()
             accountsLoaded = true
-            if ["settings-accounts", "settings-accounts-hidden", "api-credit-remove-alert", "add-api-credit", "add-account-claude", "add-account-codex", "add-account-gemini", "add-credit", "account-shortname"].contains(qa.open ?? "") {
+            if qa.usesAccountFixtures {
                 if preferences.defaults.object(forKey: "hiddenAccountIDs") == nil {
-                    preferences.defaults.set(["gemini-personal"], forKey: "hiddenAccountIDs")
+                    preferences.defaults.set(["hidden-sample"], forKey: "hiddenAccountIDs")
                 }
-                if qa.open == "settings-accounts-hidden" { preferences.defaults.set(["anthropic"], forKey: "hiddenCreditIDs") }
-                let providers = [CreditSamples.providers()[0], CreditSamples.providers()[3]]
+                let providers = CreditSamples.providers()
+                model.qaAdminKeyIDs = ["anthropic"]
                 model.creditSnapshot = CreditSnapshot(providers: providers, updatedAt: Date(), archived: [
                     ArchivedCreditProvider(id: "archived-work", label: "work", archivedAt: "2026-12-01T00:00:00Z"),
                 ])
