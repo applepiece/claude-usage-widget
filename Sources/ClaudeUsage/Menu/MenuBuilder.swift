@@ -30,6 +30,7 @@ extension AppDelegate: NSMenuDelegate {
         widget.identifier = NSUserInterfaceItemIdentifier("widget")
         menu.addItem(widget)
         updateCreditsMenu(in: menu, now: now)
+        addClaudeAppsMenu(to: menu)
         let refresh = action(model.refreshing ? String(localized: "Refreshing…") : String(localized: "Refresh"),
                              #selector(refreshNow))
         refresh.identifier = NSUserInterfaceItemIdentifier("refresh")
@@ -40,6 +41,44 @@ extension AppDelegate: NSMenuDelegate {
         menu.addItem(action(String(localized: "Quit"), #selector(quit)))
         return menu
     }
+
+    private func addClaudeAppsMenu(to menu: NSMenu) {
+        let apps = model.claudeApps
+        guard !apps.profiles.isEmpty else { return }
+        menu.addItem(.separator())
+        let header = NSMenuItem(title: String(localized: "Claude Apps"), action: nil, keyEquivalent: "")
+        header.isEnabled = false
+        menu.addItem(header)
+        for row in apps.rows where row.isMain || row.profile != nil {
+            let item = action(row.name, #selector(openClaudeApp(_:)), value: row.id)
+            item.identifier = NSUserInterfaceItemIdentifier("claudeApps." + row.id)
+            if let original = apps.icons[row.id], let icon = original.copy() as? NSImage {
+                icon.size = NSSize(width: 16, height: 16)
+                item.image = icon
+            }
+            let title = NSMutableAttributedString(string: row.name)
+            if row.running {
+                title.append(NSAttributedString(string: "  ●", attributes: [.foregroundColor: NSColor.systemGreen,
+                                                                           .font: NSFont.systemFont(ofSize: 9)]))
+            }
+            item.attributedTitle = title
+            item.setAccessibilityLabel(row.name + " · " + (row.running ? String(localized: "Running") : String(localized: "Not running")))
+            menu.addItem(item)
+        }
+        menu.addItem(action(String(localized: "Manage Claude Apps…"), #selector(manageClaudeApps)))
+        menu.addItem(.separator())
+    }
+
+    @objc private func openClaudeApp(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String,
+              let row = model.claudeApps.rows.first(where: { $0.id == id }) else { return }
+        Task {
+            await model.claudeApps.open(row.profile)
+            if model.claudeApps.error != nil { showSettings(tab: .claudeApps) }
+        }
+    }
+
+    @objc private func manageClaudeApps() { showSettings(tab: .claudeApps) }
 
     func updateAccountMenu(in menu: NSMenu, now: Date = Date(), force: Bool = false) {
         if !force, trackingMenu === menu,

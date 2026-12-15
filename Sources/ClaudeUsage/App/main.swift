@@ -2,6 +2,14 @@ import Cocoa
 import UsageKit
 import os
 
+// Dispatch CLI commands before NSApplication, preferences, the server, or UI.
+if let command = CommandLine.arguments.firstIndex(of: "--claude-app") {
+    let isQA = CommandLine.arguments.contains("--qa") || ProcessInfo.processInfo.environment["CLAUDE_USAGE_APPS_QA"] == "1"
+    let arguments = Array(CommandLine.arguments.dropFirst(command + 1)).filter { $0 != "--qa" }
+    Task { @MainActor in exit(await ClaudeAppCLI.run(arguments, isQA: isQA)) }
+    dispatchMain()
+}
+
 if CommandLine.arguments.count >= 2, CommandLine.arguments[1].hasPrefix("--preview-") {
     guard CommandLine.arguments.count >= 3 else { exit(2) }
     exit(renderPreview(kind: CommandLine.arguments[1], path: CommandLine.arguments[2],

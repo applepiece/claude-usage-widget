@@ -17,6 +17,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var trackingMenu: NSMenu?
     var qaReadySent = false
     var qaReadinessTimer: Timer?
+    var qaSnapshotSize: NSSize?
+    var qaSnapshotStableSince: Date?
     var qaWindow: NSWindow?
     var defaultsUpdatePending = false
     var accountsLoaded = false
@@ -59,6 +61,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         NSApp.setActivationPolicy(.accessory)
         registerPixelFont()
+        model.claudeApps.onPermissionsNeeded = { [weak self] in self?.showSettings(tab: .claudeApps) }
+        model.claudeApps.start()
         preferences.migrate()
         if qa.enabled {
             if let appearance = qa.appearance {

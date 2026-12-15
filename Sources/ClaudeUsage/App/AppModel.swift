@@ -4,6 +4,7 @@ import UsageKit
 
 @MainActor @Observable
 final class AppModel {
+    let claudeApps: ClaudeAppsModel
     var accounts: [UsageAccount] = []
     var creditSnapshot = CreditSnapshot()
     var credits: [CreditProvider] {
@@ -43,6 +44,7 @@ final class AppModel {
     init(preferences: Preferences, isQA: Bool) {
         self.preferences = preferences
         self.isQA = isQA
+        self.claudeApps = ClaudeAppsModel(isQA: isQA, defaults: preferences.defaults)
     }
 
     var primary: UsageAccount? {

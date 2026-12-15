@@ -2,7 +2,7 @@ import Cocoa
 import SwiftUI
 
 enum SettingsTab: Int, CaseIterable {
-    case general, menuBar, layout, accounts, about
+    case general, menuBar, layout, accounts, claudeApps, about
 
     var title: String {
         switch self {
@@ -10,6 +10,7 @@ enum SettingsTab: Int, CaseIterable {
         case .menuBar: String(localized: "Menu Bar")
         case .layout: String(localized: "Layout")
         case .accounts: String(localized: "Accounts")
+        case .claudeApps: String(localized: "Claude Apps")
         case .about: String(localized: "About")
         }
     }
@@ -19,6 +20,7 @@ enum SettingsTab: Int, CaseIterable {
         case .menuBar: "menubar.rectangle"
         case .layout: "slider.horizontal.3"
         case .accounts: "person.2"
+        case .claudeApps: "app.badge"
         case .about: "info.circle"
         }
     }
@@ -34,15 +36,15 @@ private final class SettingsTabsController: NSTabViewController {
     }
 }
 
-/// A grouped Form is scrollable and has no intrinsic height. Measure its content
-/// separately, then cap the native window to the available screen height.
+/// Measure the complete intrinsic page, including margins, rather than adding
+/// guessed grouped-Form insets to the union of its sections.
 private struct SettingsHeightKey: PreferenceKey {
     static let defaultValue = CGRect.null
     static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = value.union(nextValue()) }
 }
 
 extension View {
-    func measureSettingsSection() -> some View {
+    func measureSettingsPage() -> some View {
         background(GeometryReader { geometry in
             Color.clear.preference(key: SettingsHeightKey.self, value: geometry.frame(in: .named("settingsForm")))
         })
@@ -59,9 +61,11 @@ final class SettingsWindowController: NSWindowController {
     private var centerAfterFirstMeasurement = false
     private var selected: SettingsTab = .general
 
+    var measuredContentHeight: CGFloat? { heights[selected] }
+
     init(model: AppModel) {
         self.model = model
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 360),
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: SettingsGeometry.width, height: 360),
                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.title = SettingsTab.general.title
@@ -75,17 +79,18 @@ final class SettingsWindowController: NSWindowController {
         for tab in SettingsTab.allCases {
             let content = SettingsContent(tab: tab, model: model)
                 .defaultAppStorage(model.preferences.defaults)
-                .frame(width: 480)
+                .frame(width: SettingsGeometry.width)
                 .onPreferenceChange(SettingsHeightKey.self) { [weak self] bounds in
                     guard !bounds.isNull, bounds.height.isFinite else { return }
                     Task { @MainActor [weak self] in self?.contentMeasured(bounds.height, tab: tab) }
                 }
             let host = NSHostingController(rootView: content)
-            // The window controls sizing; the SwiftUI scroll view fills it.
+            // The window controls sizing; the page reports its natural height.
             host.sizingOptions = []
             let item = NSTabViewItem(viewController: host)
             item.label = tab.title
-            item.image = NSImage(systemSymbolName: tab.symbol, accessibilityDescription: tab.title)
+            item.image = tab == .claudeApps ? ClaudeAppIcon.chromeImage("\u{ea42}") :
+                NSImage(systemSymbolName: tab.symbol, accessibilityDescription: tab.title)
             tabs.addTabViewItem(item)
         }
         tabs.selectionChanged = { [weak self] tab in self?.select(tab) }
@@ -115,10 +120,8 @@ final class SettingsWindowController: NSWindowController {
 
     private func contentMeasured(_ height: CGFloat, tab: SettingsTab) {
         guard height > 0 else { return }
-        // Native grouped forms use section gaps and outer margins. The measured
-        // sections include their headers/footers; allow the default outer inset.
-        let desired = ceil(height + (tab == .layout ? 64 : 40))
-        guard abs((heights[tab] ?? 0) - desired) > 1 else { return }
+        let desired = ceil(height)
+        guard abs((heights[tab] ?? 0) - desired) > 0.5 else { return }
         heights[tab] = desired
         if selected == tab {
             resize(animated: window?.isVisible == true)
@@ -140,13 +143,13 @@ final class SettingsWindowController: NSWindowController {
         let visible = (window.screen ?? NSScreen.main)?.visibleFrame
         let chrome = window.frame.height - window.contentLayoutRect.height
         let maximum = max(240, (visible?.height ?? 900) - chrome - 40)
-        let height = min(heights[selected] ?? (selected == .layout ? 640 : 360), maximum)
-        // Include the toolbar above the 480 pt wide SwiftUI form and preserve
+        let height = min(heights[selected] ?? 360, maximum)
+        // Include the toolbar above the consistently wide page and preserve
         // the window's top edge while animating between tabs.
         var frame = window.frame
         let newHeight = height + chrome
         frame.origin.y += frame.height - newHeight
-        frame.size = NSSize(width: 480, height: newHeight)
+        frame.size = NSSize(width: SettingsGeometry.width, height: newHeight)
         if let visible, frame.minY < visible.minY { frame.origin.y = visible.minY }
         window.setFrame(frame, display: true,
                         animate: animated && !model.isQA && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)

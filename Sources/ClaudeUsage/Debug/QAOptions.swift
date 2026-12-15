@@ -54,7 +54,7 @@ struct QAOptions {
 
     @MainActor func accounts() -> [UsageAccount] {
         var accounts = sampleAccounts()
-        if ["settings-accounts", "add-account-claude", "add-credit", "account-shortname"].contains(open ?? "") {
+        if ["settings-accounts", "add-account-claude", "add-account-codex", "add-account-gemini", "add-credit", "account-shortname"].contains(open ?? "") {
             accounts = [accounts[0], accounts[1], accounts[3], accounts[5]]
             accounts[0].origin = "this_mac"
             accounts[1].origin = "envoy"
@@ -120,13 +120,19 @@ extension AppDelegate {
             case "settings-general": tab = .general
             case "settings-menubar": tab = .menuBar
             case "settings-layout": tab = .layout
-            case "settings-accounts", "add-account-claude", "add-credit", "account-shortname": tab = .accounts
+            case "settings-accounts", "add-account-claude", "add-account-codex", "add-account-gemini", "add-credit", "account-shortname": tab = .accounts
+            case "settings-claude-apps", "settings-claude-apps-empty", "add-claude-app", "edit-claude-app", "add-claude-app-progress", "claude-app-permissions": tab = .claudeApps
             case "settings-about": tab = .about
             default: return
             }
+            model.claudeApps.configureQA(target: kind)
             showSettings(tab: tab)
             if kind == "add-account-claude" { model.accountSheet = .claude }
+            if kind == "add-account-codex" { model.accountSheet = .codex }
+            if kind == "add-account-gemini" { model.accountSheet = .gemini }
             if kind == "add-credit" { model.accountSheet = .credit }
+            if ["add-claude-app", "add-claude-app-progress"].contains(kind) { model.claudeApps.showAddSheet = true }
+            if kind == "edit-claude-app" { model.claudeApps.editing = model.claudeApps.profiles.first }
             if kind == "account-shortname" { model.shortNameAccountID = model.visibleAccounts.first?.id }
             let ready = Timer(timeInterval: 0.25, target: self, selector: #selector(announceQAReady), userInfo: nil, repeats: true)
             qaReadinessTimer = ready
@@ -140,26 +146,53 @@ extension AppDelegate {
         switch kind {
         case "menu": visible = trackingMenu != nil
         case "credits-card", "credits-update", "account-shortname": visible = qaWindow?.isVisible == true
-        case "add-account-claude", "add-credit": visible = settingsController?.window?.attachedSheet?.isVisible == true
+        case "add-account-claude", "add-account-codex", "add-account-gemini", "add-credit", "add-claude-app", "edit-claude-app", "add-claude-app-progress", "claude-app-permissions": visible = settingsController?.window?.attachedSheet?.isVisible == true
         default: visible = settingsController?.window?.isVisible == true
         }
         guard visible else { return }
+        let settingsWindow = settingsController?.window
+        let snapshotWindow = qaWindow ?? settingsWindow?.attachedSheet ?? settingsWindow
+        // Settings resize to their intrinsic content. Let two layout passes settle
+        // before recording dimensions; never accept a placeholder host height.
+        if settingsWindow != nil, let view = snapshotWindow?.contentView {
+            guard settingsController?.measuredContentHeight != nil else { return }
+            view.layoutSubtreeIfNeeded()
+            if qaSnapshotSize != view.bounds.size {
+                qaSnapshotSize = view.bounds.size
+                qaSnapshotStableSince = Date()
+                return
+            }
+            guard let since = qaSnapshotStableSince, Date().timeIntervalSince(since) >= 0.5 else { return }
+        }
         qaReadySent = true
         qaReadinessTimer?.invalidate()
         qaReadinessTimer = nil
         // Screen capture needs a TCC grant; render the QA window offscreen instead.
-        let settingsWindow = settingsController?.window
-        let snapshotWindow = qaWindow ?? settingsWindow?.attachedSheet ?? settingsWindow
         if let path = ProcessInfo.processInfo.environment["CLAUDE_USAGE_QA_SNAPSHOT"],
            let view = snapshotWindow?.contentView {
             view.layoutSubtreeIfNeeded()
-            if let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+            // Fixed 2× output makes point measurements independent of the display.
+            if let rep = NSBitmapImageRep(bitmapDataPlanes: nil,
+                                         pixelsWide: Int(ceil(view.bounds.width * 2)),
+                                         pixelsHigh: Int(ceil(view.bounds.height * 2)),
+                                         bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                                         isPlanar: false, colorSpaceName: .deviceRGB,
+                                         bytesPerRow: 0, bitsPerPixel: 0) {
+                rep.size = view.bounds.size
                 view.cacheDisplay(in: view.bounds, to: rep)
                 try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+                let size = "QA-SIZE \(kind) \(view.bounds.width) \(view.bounds.height) 2\n"
+                FileHandle.standardOutput.write(Data(size.utf8))
+                if kind.hasPrefix("settings-"), let height = settingsController?.measuredContentHeight {
+                    FileHandle.standardOutput.write(Data("QA-CONTENT \(kind) \(height)\n".utf8))
+                }
             }
         }
         // Write directly to the stdout file descriptor, without a stdio buffer.
         // QA-READY is a machine protocol; operational diagnostics use os.Logger.
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown"
+        FileHandle.standardOutput.write(Data("QA-VERSION \(version) \(build)\n".utf8))
         let line = "QA-READY \(ProcessInfo.processInfo.processIdentifier) \(kind)\n"
         FileHandle.standardOutput.write(Data(line.utf8))
     }

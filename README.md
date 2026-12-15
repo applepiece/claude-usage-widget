@@ -4,6 +4,7 @@ A native macOS menu bar app and floating desktop widget for Claude and Codex
 subscription usage. Orange shows 5-hour usage; purple shows weekly usage.
 Each bar shows percent **used** and its reset time. Version 3.1.1 is build 311.
 
+Changelog — **3.7.0:** adds [Claude Apps](docs/CLAUDE_APPS.md): ad-hoc signed desktop app copies, automatic rebuilds from the main app, a redesigned icon editor, and quick access from the menu bar.
 Changelog — **3.1.1:** supports multiple API credit organizations with account-specific Claude promo spend and three QA credit rows.
 Changelog — **3.1.0:** adds API credit balances, expiry dates and low-credit warnings for Claude API and OpenAI API.
 
@@ -90,7 +91,7 @@ The list is omitted with a single account. The remaining actions are
 and **Quit (⌘Q)**. Refresh has no subtitle and is disabled as **Refreshing…**
 while a refresh is running.
 
-Settings has five tabs:
+Settings has six tabs:
 
 | Tab | Controls |
 | --- | --- |
@@ -98,6 +99,7 @@ Settings has five tabs:
 | Menu Bar | Live preview; accounts shown; value; Show percentage; Keep icon in the menu bar. |
 | Layout | Add, remove, and reorder usage bars; API credits display and expiry warnings. |
 | Accounts | Primary and secondary accounts; editable short names; status and renewal commands; this Mac's Claude Code sign in, switch account and sign out; provider usage page links. |
+| Claude Apps | Separate Claude desktop apps, badge icons, per-profile menu-bar switches, legacy conversion, and Dock/Finder launch protection. |
 | About | Version and credits. |
 
 ### Usage bars and Layout

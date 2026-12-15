@@ -11,33 +11,47 @@
 		165F1843CA8EE09E49A395B7 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = C85A65CB464FEA7FFDE6699E /* main.swift */; };
 		210E1342915A2EBDE7AA8DE5 /* AccountManagementSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D6B04225BFF6DC0A1EB78E9 /* AccountManagementSheets.swift */; };
 		251D7280BD69564D2175D666 /* SettingsWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 949539042E5F6672BDC73FC7 /* SettingsWindowController.swift */; };
+		253518364A30B920DCA74AC2 /* ClaudeAppRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69BE9F36BA5ECAF7D4E7B6C0 /* ClaudeAppRuntime.swift */; };
 		2F2D36739B7CC7BF621276DC /* UsageClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F56F127D422F4924321117B /* UsageClient.swift */; };
 		30D3681AE5D3E5A837E97836 /* widget.html in Resources */ = {isa = PBXBuildFile; fileRef = 572F610E080623F5236E8F67 /* widget.html */; };
+		3C0D9F708DF1F58E15236ACB /* ClaudeAppSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F279A3766C3026DBF6B88E8 /* ClaudeAppSheet.swift */; };
 		3DB2B5C43773A444BB58BBFC /* SettingsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71C9CB4B84DD3F86744E788B /* SettingsViews.swift */; };
+		43EB6B79F3827AAC363DCAE1 /* SettingsLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4567C299F785B94A3CAA2DA /* SettingsLayout.swift */; };
 		737613FCC4311B4EF27D455E /* server.py in Resources */ = {isa = PBXBuildFile; fileRef = 63F8B26D2D469192E2E269E5 /* server.py */; };
 		74B385779036141411AFA327 /* Previews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50CB40203B8291975879162F /* Previews.swift */; };
 		784B8672CDA0A745EAF52846 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = C63EB339CA9F5CC55618D025 /* Localizable.xcstrings */; };
 		7C4C256A64E072A243C1F898 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 1EB106C9DD27462C43E28F78 /* PrivacyInfo.xcprivacy */; };
+		7FB9961DD4BD56E249A0EC9F /* ClaudeAppIcon.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D52A0030CBB6246BCD07307 /* ClaudeAppIcon.swift */; };
 		817344AE0CF85A6CFE5B659F /* Fonts in Resources */ = {isa = PBXBuildFile; fileRef = 733CC73C8A3B244A4883D138 /* Fonts */; };
 		853A3F13B112DCCC254BC4EC /* WidgetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D19E56FE97FBFC1F363FC0F /* WidgetView.swift */; };
 		86B5400186DA6C916825B198 /* qa-credits.sh in Resources */ = {isa = PBXBuildFile; fileRef = EEA22766DEED56FC86B45CD9 /* qa-credits.sh */; };
 		878A653E879377AABF3E8E1C /* MenuBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C0D75EAE6AC5342EA0B330A /* MenuBuilder.swift */; };
+		902A97A8E8E05D854B5432BE /* ClaudeAppPermissions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 19BCD6693301074C864515E5 /* ClaudeAppPermissions.swift */; };
 		907BB9DE86F279B163D30847 /* qa-review.sh in Resources */ = {isa = PBXBuildFile; fileRef = FB9B1D160229EEFA046481AD /* qa-review.sh */; };
 		923CA50D8BF7F8B3710B9CC4 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41107AA3F4AFD2FA0CBF8CDB /* AppDelegate.swift */; };
+		9EB51DA7FFDAEEF0C4C4025F /* ClaudeAppPermissionsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B5FE489EB6A5447A6112681 /* ClaudeAppPermissionsSheet.swift */; };
+		A4F761AA4147F9F2B0D68A18 /* ClaudeAppCLI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34B4B22E0974D74F4822F47F /* ClaudeAppCLI.swift */; };
 		B053D0BF31961D178773F48D /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 087014AFDB5A84BE0F7B614F /* AppModel.swift */; };
 		BA5C619C6FA5569306640742 /* UsageKit in Frameworks */ = {isa = PBXBuildFile; productRef = C878BF095DC356B053113DF1 /* UsageKit */; };
 		BBC779A9B3C277DEB976102F /* MenuViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC9579623E51DF0CCB7BE7AA /* MenuViews.swift */; };
+		CB182EAD70E2753384B857EA /* ClaudeAppSigningIdentity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77B856DFB18198910AA2AFB2 /* ClaudeAppSigningIdentity.swift */; };
 		CDE2DFC0FE965F66FC311D22 /* ServerProcess.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB58183BCB7DD2BEBC1026D1 /* ServerProcess.swift */; };
+		D3F111153CDBF2347338D3C5 /* ClaudeAppInstaller.swift in Sources */ = {isa = PBXBuildFile; fileRef = 644F0072BF345212DEFEAEC7 /* ClaudeAppInstaller.swift */; };
 		DEAFEE097396EB1A3B3270CD /* PixelFont.swift in Sources */ = {isa = PBXBuildFile; fileRef = 974F60BFEACD20F43A663B08 /* PixelFont.swift */; };
 		E4F9D203D90834B062426536 /* QAOptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A0807688D9DA70E273C5A7D /* QAOptions.swift */; };
+		F12F006F056042604DA48472 /* ClaudeAppsSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = A56C3DC06063DF588BEAFAD9 /* ClaudeAppsSettings.swift */; };
 		FEE7BD212B731DE261E837FE /* qa-menu.sh in Resources */ = {isa = PBXBuildFile; fileRef = E04273224BA3FEE9350579C2 /* qa-menu.sh */; };
 		FF8BA5B53F086E21C4E20560 /* CreditBalanceAlert.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99E03C7F389561EBA1D8E271 /* CreditBalanceAlert.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		087014AFDB5A84BE0F7B614F /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
+		0B5FE489EB6A5447A6112681 /* ClaudeAppPermissionsSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeAppPermissionsSheet.swift; sourceTree = "<group>"; };
+		19BCD6693301074C864515E5 /* ClaudeAppPermissions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeAppPermissions.swift; sourceTree = "<group>"; };
 		1EB106C9DD27462C43E28F78 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		2C0D75EAE6AC5342EA0B330A /* MenuBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBuilder.swift; sourceTree = "<group>"; };
+		34B4B22E0974D74F4822F47F /* ClaudeAppCLI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeAppCLI.swift; sourceTree = "<group>"; };
+		3F279A3766C3026DBF6B88E8 /* ClaudeAppSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeAppSheet.swift; sourceTree = "<group>"; };
 		41107AA3F4AFD2FA0CBF8CDB /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		4F56F127D422F4924321117B /* UsageClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UsageClient.swift; sourceTree = "<group>"; };
 		505E9E761BED889A64F3FEA4 /* UsageKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = UsageKit; path = Packages/UsageKit; sourceTree = SOURCE_ROOT; };
@@ -46,20 +60,26 @@
 		5D62445A8778F77FBDC27E57 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		5D6B04225BFF6DC0A1EB78E9 /* AccountManagementSheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountManagementSheets.swift; sourceTree = "<group>"; };
 		63F8B26D2D469192E2E269E5 /* server.py */ = {isa = PBXFileReference; lastKnownFileType = text.script.python; path = server.py; sourceTree = "<group>"; };
+		644F0072BF345212DEFEAEC7 /* ClaudeAppInstaller.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeAppInstaller.swift; sourceTree = "<group>"; };
+		69BE9F36BA5ECAF7D4E7B6C0 /* ClaudeAppRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeAppRuntime.swift; sourceTree = "<group>"; };
 		6D19E56FE97FBFC1F363FC0F /* WidgetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetView.swift; sourceTree = "<group>"; };
 		71C9CB4B84DD3F86744E788B /* SettingsViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsViews.swift; sourceTree = "<group>"; };
 		733CC73C8A3B244A4883D138 /* Fonts */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Fonts; path = Resources/Fonts; sourceTree = SOURCE_ROOT; };
+		77B856DFB18198910AA2AFB2 /* ClaudeAppSigningIdentity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeAppSigningIdentity.swift; sourceTree = "<group>"; };
+		8D52A0030CBB6246BCD07307 /* ClaudeAppIcon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeAppIcon.swift; sourceTree = "<group>"; };
 		8F7470ECC2AAF79E6A0C5652 /* Claude Usage.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Claude Usage.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		949539042E5F6672BDC73FC7 /* SettingsWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsWindowController.swift; sourceTree = "<group>"; };
 		974F60BFEACD20F43A663B08 /* PixelFont.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PixelFont.swift; sourceTree = "<group>"; };
 		99E03C7F389561EBA1D8E271 /* CreditBalanceAlert.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CreditBalanceAlert.swift; sourceTree = "<group>"; };
 		9A0807688D9DA70E273C5A7D /* QAOptions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QAOptions.swift; sourceTree = "<group>"; };
+		A56C3DC06063DF588BEAFAD9 /* ClaudeAppsSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeAppsSettings.swift; sourceTree = "<group>"; };
 		AB58183BCB7DD2BEBC1026D1 /* ServerProcess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerProcess.swift; sourceTree = "<group>"; };
 		C63EB339CA9F5CC55618D025 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		C85A65CB464FEA7FFDE6699E /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		CAB79B95244FFB1313809788 /* Shared.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Shared.xcconfig; sourceTree = "<group>"; };
 		CC9579623E51DF0CCB7BE7AA /* MenuViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuViews.swift; sourceTree = "<group>"; };
 		E04273224BA3FEE9350579C2 /* qa-menu.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = "qa-menu.sh"; sourceTree = "<group>"; };
+		E4567C299F785B94A3CAA2DA /* SettingsLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsLayout.swift; sourceTree = "<group>"; };
 		EEA22766DEED56FC86B45CD9 /* qa-credits.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = "qa-credits.sh"; sourceTree = "<group>"; };
 		FB9B1D160229EEFA046481AD /* qa-review.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = "qa-review.sh"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -165,6 +185,10 @@
 			isa = PBXGroup;
 			children = (
 				5D6B04225BFF6DC0A1EB78E9 /* AccountManagementSheets.swift */,
+				0B5FE489EB6A5447A6112681 /* ClaudeAppPermissionsSheet.swift */,
+				3F279A3766C3026DBF6B88E8 /* ClaudeAppSheet.swift */,
+				A56C3DC06063DF588BEAFAD9 /* ClaudeAppsSettings.swift */,
+				E4567C299F785B94A3CAA2DA /* SettingsLayout.swift */,
 				71C9CB4B84DD3F86744E788B /* SettingsViews.swift */,
 				949539042E5F6672BDC73FC7 /* SettingsWindowController.swift */,
 			);
@@ -184,6 +208,12 @@
 		DB47C8CCBA6397FF3FAA7D59 /* Services */ = {
 			isa = PBXGroup;
 			children = (
+				34B4B22E0974D74F4822F47F /* ClaudeAppCLI.swift */,
+				8D52A0030CBB6246BCD07307 /* ClaudeAppIcon.swift */,
+				644F0072BF345212DEFEAEC7 /* ClaudeAppInstaller.swift */,
+				19BCD6693301074C864515E5 /* ClaudeAppPermissions.swift */,
+				69BE9F36BA5ECAF7D4E7B6C0 /* ClaudeAppRuntime.swift */,
+				77B856DFB18198910AA2AFB2 /* ClaudeAppSigningIdentity.swift */,
 				AB58183BCB7DD2BEBC1026D1 /* ServerProcess.swift */,
 				4F56F127D422F4924321117B /* UsageClient.swift */,
 			);
@@ -286,6 +316,15 @@
 				210E1342915A2EBDE7AA8DE5 /* AccountManagementSheets.swift in Sources */,
 				923CA50D8BF7F8B3710B9CC4 /* AppDelegate.swift in Sources */,
 				B053D0BF31961D178773F48D /* AppModel.swift in Sources */,
+				A4F761AA4147F9F2B0D68A18 /* ClaudeAppCLI.swift in Sources */,
+				7FB9961DD4BD56E249A0EC9F /* ClaudeAppIcon.swift in Sources */,
+				D3F111153CDBF2347338D3C5 /* ClaudeAppInstaller.swift in Sources */,
+				902A97A8E8E05D854B5432BE /* ClaudeAppPermissions.swift in Sources */,
+				9EB51DA7FFDAEEF0C4C4025F /* ClaudeAppPermissionsSheet.swift in Sources */,
+				253518364A30B920DCA74AC2 /* ClaudeAppRuntime.swift in Sources */,
+				3C0D9F708DF1F58E15236ACB /* ClaudeAppSheet.swift in Sources */,
+				CB182EAD70E2753384B857EA /* ClaudeAppSigningIdentity.swift in Sources */,
+				F12F006F056042604DA48472 /* ClaudeAppsSettings.swift in Sources */,
 				FF8BA5B53F086E21C4E20560 /* CreditBalanceAlert.swift in Sources */,
 				878A653E879377AABF3E8E1C /* MenuBuilder.swift in Sources */,
 				BBC779A9B3C277DEB976102F /* MenuViews.swift in Sources */,
@@ -293,6 +332,7 @@
 				74B385779036141411AFA327 /* Previews.swift in Sources */,
 				E4F9D203D90834B062426536 /* QAOptions.swift in Sources */,
 				CDE2DFC0FE965F66FC311D22 /* ServerProcess.swift in Sources */,
+				43EB6B79F3827AAC363DCAE1 /* SettingsLayout.swift in Sources */,
 				3DB2B5C43773A444BB58BBFC /* SettingsViews.swift in Sources */,
 				251D7280BD69564D2175D666 /* SettingsWindowController.swift in Sources */,
 				2F2D36739B7CC7BF621276DC /* UsageClient.swift in Sources */,

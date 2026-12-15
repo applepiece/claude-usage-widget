@@ -69,8 +69,7 @@ struct AccountManagementSheet: View {
             .fixedSize(horizontal: false, vertical: true)
             .disabled(saving)
             if let serverError {
-                Text(verbatim: serverError).font(.caption).foregroundStyle(.red)
-                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                SettingsError(message: serverError)
             }
             HStack {
                 if saving { ProgressView().controlSize(.small).accessibilityLabel(Text("Saving…")) }
@@ -142,31 +141,31 @@ struct AccountManagementSheet: View {
                 TextField("Available balance (USD)", text: $credit.balance)
                 validation(.balance, show: !credit.balance.isEmpty)
             }
-            Toggle("Grant expires", isOn: Binding(get: { credit.expires != nil }, set: {
-                credit.expires = $0 ? CreditProviderDraft.defaultExpiry() : nil
-                if !$0 { credit.renewsMonthly = false }
-            }))
-            if credit.expires != nil {
-                VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Toggle("Grant expires", isOn: Binding(get: { credit.expires != nil }, set: {
+                    credit.expires = $0 ? CreditProviderDraft.defaultExpiry() : nil
+                    if !$0 { credit.renewsMonthly = false }
+                }))
+                Spacer()
+                if credit.expires != nil {
                     DatePicker("Expiry date", selection: Binding(get: { credit.expires ?? CreditProviderDraft.defaultExpiry() }, set: {
                         credit.expires = $0
                     }), in: CreditProviderDraft.minimumExpiry()..., displayedComponents: .date)
-                    .environment(\.timeZone, CreditProviderDraft.expiryTimeZone)
-                    validation(.expires, show: true)
+                    .labelsHidden().environment(\.timeZone, CreditProviderDraft.expiryTimeZone)
                 }
             }
-            VStack(alignment: .leading, spacing: 4) {
+            validation(.expires, show: true)
+            HStack {
                 Toggle("Renews monthly", isOn: $credit.renewsMonthly).disabled(credit.expires == nil)
-                if credit.expires == nil {
+                Spacer()
+                if credit.renewsMonthly {
+                    TextField("Monthly amount (USD)", text: $credit.monthlyAmount)
+                        .frame(width: 180).accessibilityLabel(Text("Monthly amount (USD)"))
+                } else if credit.expires == nil {
                     Text("Needs an expiry date").font(.caption).foregroundStyle(.secondary)
                 }
             }
-            if credit.renewsMonthly {
-                VStack(alignment: .leading, spacing: 4) {
-                    TextField("Monthly amount (USD)", text: $credit.monthlyAmount)
-                    validation(.monthlyAmount, show: true)
-                }
-            }
+            validation(.monthlyAmount, show: credit.renewsMonthly)
         } footer: {
             Text("Shared by all Macs")
         }
@@ -175,7 +174,7 @@ struct AccountManagementSheet: View {
     @ViewBuilder private func validation(_ field: DraftField, show: Bool) -> some View {
         if show, let message = errors[field] {
             Text(verbatim: message).font(.caption).foregroundStyle(.red)
-                .fixedSize(horizontal: false, vertical: true)
+                .lineLimit(1).help(message)
         }
     }
 
