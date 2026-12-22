@@ -35,7 +35,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var refreshPending = false
     var creditsRefreshing = false
     var creditsRefreshPending = false
-    var switchWatch: Timer?
     var previous: [String: UsageAccount] = [:]
     var danceEnds: [String: Date] = [:]
 
@@ -44,7 +43,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let serverProcess = ServerProcess()
     var animationTimer: Timer?
     var refreshTimer: Timer?
-    var loginDeadline = Date.distantPast
 
     init(preferences: Preferences = Preferences(), qa: QAOptions = QAOptions()) {
         self.preferences = preferences
@@ -65,10 +63,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.claudeApps.start()
         preferences.migrate()
         if qa.enabled {
-            if let appearance = qa.appearance {
-                NSApp.appearance = NSAppearance(named: appearance == "dark" ? .darkAqua : .aqua)
-            }
+            if let appearance = qa.requestedAppearance { NSApp.appearance = appearance }
             accounts = qa.accounts()
+            model.setup = qa.accountSetup
             accountsLoaded = true
             if qa.usesAccountFixtures {
                 if preferences.defaults.object(forKey: "hiddenAccountIDs") == nil {
@@ -93,7 +90,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if visible { self?.restoreFromMenuBar() } else { self?.minimizeToMenuBar() }
         }
         model.refreshAction = { [weak self] in self?.refreshNow() }
-        model.signInAction = { [weak self] in self?.startLogin() }
+        model.accountChanged = { [weak self] in
+            guard let self, !self.qa.enabled else { return }
+            if self.refreshing { self.refreshPending = true }
+            else { self.refresh() }
+        }
         model.signOutAction = { [weak self] in self?.confirmSignOut() }
         model.shortNameWindowAction = { [weak self] window in
             guard let self, self.qa.enabled, self.qa.open == "account-shortname" else { return }
@@ -376,6 +377,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !refreshing else { return }
         refreshing = true
         refreshCredits(force: true)
+        Task { await model.loadAccountDetails() }
         Task { receive(await client.accounts()) }
     }
 
@@ -399,31 +401,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             model.creditSnapshot.receive(await client.credits(), now: Date())
             if let menu = trackingMenu { updateCreditsMenu(in: menu) }
         }
-    }
-
-    @objc func startLogin() {
-        guard !qa.enabled else { return }
-        Task {
-            guard await client.post("login") else {
-                showAuthError(String(localized: "Could not start Claude sign in."))
-                return
-            }
-            refresh()
-            startLoginWatch()
-        }
-    }
-
-    func startLoginWatch() {
-        switchWatch?.invalidate()
-        loginDeadline = Date().addingTimeInterval(180)
-        switchWatch = Timer.scheduledTimer(timeInterval: 5, target: self,
-                                           selector: #selector(watchLogin), userInfo: nil, repeats: true)
-        switchWatch?.tolerance = 0.5
-    }
-
-    @objc func watchLogin() {
-        guard Date() < loginDeadline else { switchWatch?.invalidate(); switchWatch = nil; return }
-        refresh()
     }
 
     @objc func confirmSignOut() {

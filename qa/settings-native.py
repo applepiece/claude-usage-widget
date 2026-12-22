@@ -27,7 +27,7 @@ def localized_keys():
                         depth -= 1
                     cursor += 1
                 expression = key[start + 2:cursor - 1]
-                number = expression.endswith('.count') or expression in ('hiddenCount', 'currentPage + 1', 'lastPage + 1')
+                number = expression.endswith('.count') or expression in ('hiddenCount', 'usageRestoreCount', 'host.pending', 'currentPage + 1', 'lastPage + 1')
                 key = key[:start] + ('%lld' if number else '%@') + key[cursor:]
             keys.add(key)
     return keys

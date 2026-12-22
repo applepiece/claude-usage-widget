@@ -18,30 +18,6 @@ struct UsageClient: Sendable {
     struct Ping: Decodable, Sendable { let version: String? }
     enum CreditAnchorResult: Sendable { case success, failure(String) }
     enum ManagementResult: Sendable { case success(CreditProvider?), failure(String) }
-    enum ManagementRequest: Sendable {
-        case addAccount(AccountDraft), removeAccount(String)
-        case addCredit(CreditProviderDraft), archiveCredit(String), restoreCredit(String)
-
-        var route: String {
-            switch self {
-            case .addAccount: "accounts/add"
-            case .removeAccount: "accounts/remove"
-            case .addCredit: "credits/providers"
-            case .archiveCredit: "credits/providers/archive"
-            case .restoreCredit: "credits/providers/restore"
-            }
-        }
-
-        func body() throws -> Data {
-            switch self {
-            case let .addAccount(draft): try draft.jsonBody()
-            case let .addCredit(draft): try draft.jsonBody()
-            case let .removeAccount(id), let .archiveCredit(id), let .restoreCredit(id):
-                try JSONEncoder().encode(["id": id])
-            }
-        }
-    }
-
     private struct CreditAnchorResponse: Decodable { let ok: Bool; let error: String? }
     private static let logger = Logger(subsystem: "com.heng.claude-usage-widget", category: "HTTP")
     let session: URLSession
@@ -124,7 +100,7 @@ struct UsageClient: Sendable {
             if (response as? HTTPURLResponse)?.statusCode == 200, result?.ok == true { return .success(result?.provider) }
             var message = result?.error ?? String(localized: "Could not save this change. Please try again.")
             if case let .addAccount(draft) = change { message = draft.redactingToken(in: message) }
-            return .failure(message)
+            return .failure(accountMessage(message))
         } catch is DraftValidationError {
             return .failure(String(localized: "Check the highlighted fields and try again."))
         } catch {
@@ -140,4 +116,56 @@ struct UsageClient: Sendable {
             }
         }
     }
+}
+
+extension UsageClient {
+    struct AccountError: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
+
+    func setup() async throws -> AccountSetup {
+        try await accountRequest("accounts/setup")
+    }
+
+    func removed() async throws -> [RemovedAccount] {
+        let list: RemovedAccounts = try await accountRequest("accounts/removed")
+        return list.removed
+    }
+
+    @discardableResult
+    func signIn(_ action: SignInRequest) async throws -> SignIn? {
+        let response: SignInResponse = try await accountRequest(action.route, query: action.query, body: action.body())
+        guard response.ok != false, response.signin != nil || response.ok == true else {
+            throw AccountError(message: response.error ?? String(localized: "Could not start sign-in. Try again."))
+        }
+        return response.signin
+    }
+
+    private func accountRequest<T: Decodable>(_ route: String, query: [URLQueryItem] = [],
+                                               body: Data? = nil) async throws -> T {
+        var url = AppURLs.server.appendingPathComponent("api/" + route)
+        if !query.isEmpty { url.append(queryItems: query) }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        request.setValue("1", forHTTPHeaderField: "X-Widget")
+        request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+        if let body {
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = body
+        }
+        guard let (data, response) = try? await session.data(for: request) else {
+            throw AccountError(message: String(localized: "Could not reach the local usage server. Please try again."))
+        }
+        if (response as? HTTPURLResponse)?.statusCode == 200,
+           let result = try? JSONDecoder().decode(T.self, from: data) { return result }
+        let message = try? JSONDecoder().decode(SignInResponse.self, from: data).error
+        throw AccountError(message: message.map(accountMessage) ?? String(localized: "Could not load account details. Try again."))
+    }
+}
+
+// Keep the server's explanation for failures this build hasn't seen before.
+func accountMessage(_ message: String) -> String {
+    // The server speaks English. The string catalog holds friendlier and Thai versions.
+    Bundle.main.localizedString(forKey: message, value: message, table: nil)
 }

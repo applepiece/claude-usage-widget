@@ -44,13 +44,17 @@ public enum UsageMetric: Hashable, Sendable {
         }
     }
 
-    public var shortTitle: String {
+    public var shortTitle: String { shortTitle(locale: .current) }
+
+    public func shortTitle(locale: Locale, bundle: LocalizedStringResource.BundleDescription = .main) -> String {
+        let title: String.LocalizationValue
         switch self {
-        case .session: String(localized: "5h")
-        case .weekly: String(localized: "Week")
-        case .weeklyModel(let model): model
-        case .extraUsage: String(localized: "Extra")
+        case .session: title = "5h"
+        case .weekly: title = "Week"
+        case .weeklyModel(let model): return model
+        case .extraUsage: title = "Extra"
         }
+        return String(localized: LocalizedStringResource(title, locale: locale, bundle: bundle))
     }
 
     public var colorKey: UsageMetricColor {
@@ -71,7 +75,7 @@ public enum UsageMetric: Hashable, Sendable {
     /// Choose a label at the normal font size after reserving space for the percentage.
     public func widgetLabel(reset: String, accountTag: String = "", availableWidth: Double,
                             measure: (String) -> Double) -> String {
-        let title = shortTitle.uppercased()
+        let title = shortTitle(locale: Locale(identifier: "en")).uppercased()
         let prefix: String
         switch self {
         case .session, .weekly: prefix = ""

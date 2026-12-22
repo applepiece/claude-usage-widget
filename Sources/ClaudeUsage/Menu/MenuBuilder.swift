@@ -17,11 +17,9 @@ extension AppDelegate: NSMenuDelegate {
         menu.autoenablesItems = false
         menu.minimumWidth = 300
         menu.font = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .regular)
+        if let appearance = qa.requestedAppearance { menu.appearance = appearance }
         menu.delegate = self
         for item in UsageMenuViews.items(account: model.primary, now: now) { menu.addItem(item) }
-        if model.visibleAccounts.isEmpty {
-            menu.addItem(action(String(localized: "Sign In to Claude…"), #selector(startLogin)))
-        }
         let accountAnchor = NSMenuItem.separator()
         accountAnchor.identifier = NSUserInterfaceItemIdentifier("accounts.anchor")
         menu.addItem(accountAnchor)
@@ -29,27 +27,34 @@ extension AppDelegate: NSMenuDelegate {
         let widget = action(String(localized: "Show Widget"), #selector(toggleWidget), checked: model.widgetVisible)
         widget.identifier = NSUserInterfaceItemIdentifier("widget")
         menu.addItem(widget)
+        addClaudeAppsMenu(to: menu, before: widget)
         updateCreditsMenu(in: menu, now: now)
-        addClaudeAppsMenu(to: menu)
         let refresh = action(model.refreshing ? String(localized: "Refreshing…") : String(localized: "Refresh"),
-                             #selector(refreshNow))
+                             #selector(refreshNow), key: "r")
         refresh.identifier = NSUserInterfaceItemIdentifier("refresh")
         refresh.isEnabled = !model.refreshing
         menu.addItem(refresh)
-        menu.addItem(action(String(localized: "Settings…"), #selector(openSettings)))
+        menu.addItem(action(String(localized: "Settings…"), #selector(openSettings), key: ","))
         menu.addItem(.separator())
-        menu.addItem(action(String(localized: "Quit"), #selector(quit)))
+        menu.addItem(action(String(localized: "Quit"), #selector(quit), key: "q"))
         return menu
     }
 
-    private func addClaudeAppsMenu(to menu: NSMenu) {
+    private func addClaudeAppsMenu(to parent: NSMenu, before widget: NSMenuItem) {
         let apps = model.claudeApps
-        guard !apps.profiles.isEmpty else { return }
-        menu.addItem(.separator())
-        let header = NSMenuItem(title: String(localized: "Claude Apps"), action: nil, keyEquivalent: "")
-        header.isEnabled = false
-        menu.addItem(header)
-        for row in apps.rows where row.isMain || row.profile != nil {
+        let rows = apps.rows.filter { $0.isMain || $0.profile != nil }
+        let title = String(localized: "Claude Apps")
+        let count = String(localized: "\(rows.filter(\.running).count) running")
+        let header = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        header.identifier = NSUserInterfaceItemIdentifier("claudeApps.header")
+        header.badge = NSMenuItemBadge(string: count)
+        header.setAccessibilityLabel(title + ", " + count)
+        let menu = NSMenu(title: title)
+        menu.autoenablesItems = false
+        header.submenu = menu
+        parent.insertItem(header, at: parent.index(of: widget))
+        parent.insertItem(.separator(), at: parent.index(of: widget))
+        for row in rows {
             let item = action(row.name, #selector(openClaudeApp(_:)), value: row.id)
             item.identifier = NSUserInterfaceItemIdentifier("claudeApps." + row.id)
             if let original = apps.icons[row.id], let icon = original.copy() as? NSImage {
@@ -65,8 +70,8 @@ extension AppDelegate: NSMenuDelegate {
             item.setAccessibilityLabel(row.name + " · " + (row.running ? String(localized: "Running") : String(localized: "Not running")))
             menu.addItem(item)
         }
+        if !rows.isEmpty { menu.addItem(.separator()) }
         menu.addItem(action(String(localized: "Manage Claude Apps…"), #selector(manageClaudeApps)))
-        menu.addItem(.separator())
     }
 
     @objc private func openClaudeApp(_ sender: NSMenuItem) {
@@ -89,8 +94,7 @@ extension AppDelegate: NSMenuDelegate {
         for item in menu.items where item.identifier?.rawValue.hasPrefix("accounts.row.") == true {
             menu.removeItem(item)
         }
-        guard model.visibleAccounts.count >= 2,
-              let anchor = menu.items.first(where: { $0.identifier?.rawValue == "accounts.anchor" }) else { return }
+        guard let anchor = menu.items.first(where: { $0.identifier?.rawValue == "accounts.anchor" }) else { return }
         let slots = preferences.barSlots
         var index = menu.index(of: anchor) + 1
         func insert(_ item: NSMenuItem, id: String) {
@@ -98,6 +102,11 @@ extension AppDelegate: NSMenuDelegate {
             menu.insertItem(item, at: index)
             index += 1
         }
+        defer {
+            insert(action(String(localized: "Add Account…"), #selector(addAccount)), id: "add")
+            insert(.separator(), id: "separator")
+        }
+        guard model.visibleAccounts.count >= 2 || model.visibleAccounts.first?.state == .tokenRejected else { return }
         let caption = NSMenuItem(title: String(localized: "Usage bars"), action: nil, keyEquivalent: "")
         caption.isEnabled = false
         caption.attributedTitle = AccountMenuTitle.caption(slots: slots)
@@ -106,11 +115,12 @@ extension AppDelegate: NSMenuDelegate {
         insert(caption, id: "caption")
         let ordered = accountsByProvider(model.visibleAccounts)
         for account in ordered {
-            let item = action(account.label, #selector(makePrimary(_:)), value: account.id,
+            let selector = account.state == .tokenRejected ? #selector(repairAccount(_:)) : #selector(makePrimary(_:))
+            let item = action(account.label, selector, value: account.id,
                               checked: account.id == model.primary?.id)
             item.attributedTitle = AccountMenuTitle.make(account, slots: slots)
             let isSecondary = account.id == model.secondary?.id
-            var detail = MenuFormatting.accountTooltip(account, now: now, slots: slots)
+            var detail = MenuFormatting.accountTooltip(account, now: now, slots: slots, weekdayLocale: MenuMetrics.locale)
             if isSecondary {
                 item.state = .mixed
                 if let symbol = NSImage(systemSymbolName: "2.circle", accessibilityDescription: String(localized: "Secondary account"))?
@@ -120,6 +130,9 @@ extension AppDelegate: NSMenuDelegate {
                     item.mixedStateImage = symbol
                 }
                 detail += " · " + String(localized: "Secondary account")
+            }
+            if account.state == .tokenRejected {
+                detail = [account.providerName, account.label, String(localized: "Sign In Again…")].joined(separator: ", ")
             }
             item.toolTip = detail
             item.setAccessibilityLabel(detail)
@@ -137,7 +150,20 @@ extension AppDelegate: NSMenuDelegate {
             alternate.isEnabled = account.id != model.primary?.id
             insert(alternate, id: "alternate." + account.id)
         }
-        insert(.separator(), id: "separator")
+    }
+
+    @objc private func showCreditAccounts() { showSettings(tab: .accounts) }
+
+    @objc private func addAccount() {
+        showSettings(tab: .accounts)
+        if model.accountSheet == nil { model.accountSheet = .add(.claude) }
+    }
+
+    @objc private func repairAccount(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String,
+              let account = model.visibleAccounts.first(where: { $0.id == id }) else { return }
+        showSettings(tab: .accounts)
+        if model.accountSheet == nil { model.signInAgain(account) }
     }
 
     func menuWillOpen(_ menu: NSMenu) {
@@ -162,7 +188,7 @@ extension AppDelegate: NSMenuDelegate {
         let presentation = CreditsMenuPresentation(providers: model.credits, display: display,
                                                   updatedAt: model.creditsUpdatedAt, now: now,
                                                   checker: model.creditSnapshot.checker,
-                                                  warnDays: preferences.creditsWarnDays)
+                                                  warnDays: preferences.creditsWarnDays, locale: MenuMetrics.locale)
         let amountColumnWidth = CreditMenuTitle.amountColumnWidth(presentation)
         if let header = currentHeader, currentStructure == presentation.structure {
             updateCreditHeader(header, presentation: presentation)
@@ -181,8 +207,8 @@ extension AppDelegate: NSMenuDelegate {
             menu.removeItem(item)
         }
         guard presentation.showsSection,
-              let widget = menu.items.first(where: { $0.identifier?.rawValue == "widget" }) else { return }
-        var index = menu.index(of: widget)
+              let apps = menu.items.first(where: { $0.identifier?.rawValue == "claudeApps.header" }) else { return }
+        var index = menu.index(of: apps)
         func insert(_ item: NSMenuItem, id: String) {
             item.identifier = NSUserInterfaceItemIdentifier("credits." + id)
             menu.insertItem(item, at: index)
@@ -206,19 +232,22 @@ extension AppDelegate: NSMenuDelegate {
         let warning = NSMenuItem(title: "", action: nil, keyEquivalent: "")
         updateCreditWarning(warning, title: presentation.warning)
         insert(warning, id: "warning")
-        insert(.separator(), id: "separator")
     }
 
     private func updateCreditHeader(_ item: NSMenuItem, presentation: CreditsMenuPresentation) {
-        item.isEnabled = presentation.display == .total
-        item.attributedTitle = CreditMenuTitle.header(total: presentation.totalAmount)
+        let opensSubmenu = presentation.display == .total
+        item.isEnabled = opensSubmenu
+        item.badge = opensSubmenu ? NSMenuItemBadge(string: presentation.totalAmount) : nil
+        item.attributedTitle = opensSubmenu ? nil : CreditMenuTitle.header(total: presentation.totalAmount)
         item.setAccessibilityLabel(item.title + " · " + presentation.totalAmount)
         item.representedObject = presentation.structure
     }
 
     private func updateCreditWarning(_ item: NSMenuItem, title: String?) {
         item.title = title ?? ""
-        item.isEnabled = false
+        // Enabled: a disabled row fades below readable contrast in light mode.
+        item.target = self
+        item.action = #selector(showCreditAccounts)
         item.isHidden = title == nil
         item.attributedTitle = title.map(CreditMenuTitle.warning)
         item.setAccessibilityLabel(title)
@@ -300,7 +329,7 @@ extension AppDelegate: NSMenuDelegate {
     }
 
     @objc func openCreditsConsole(_ sender: NSMenuItem) {
-        guard let url = CreditFormatting.consoleURL(sender.representedObject as? String) else { return }
+        guard !qa.enabled, let url = CreditFormatting.consoleURL(sender.representedObject as? String) else { return }
         NSWorkspace.shared.open(url)
     }
 
@@ -339,6 +368,12 @@ extension AppDelegate: NSMenuDelegate {
         actions.addItem(action(String(localized: "Quit Claude Usage"), #selector(quit), key: "q"))
         application.submenu = actions
         main.addItem(application)
+        let edit = NSMenu(title: String(localized: "Edit"))
+        edit.addItem(withTitle: String(localized: "Cut"), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: String(localized: "Copy"), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: String(localized: "Paste"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: String(localized: "Select All"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        main.addItem(withTitle: edit.title, action: nil, keyEquivalent: "").submenu = edit
         let window = NSMenuItem()
         window.title = String(localized: "Window")
         let windows = NSMenu(title: String(localized: "Window"))

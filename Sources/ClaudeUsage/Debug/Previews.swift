@@ -24,6 +24,9 @@ func sampleAccounts(now: Date = Date()) -> [UsageAccount] {
                      fetchedAt: now.timeIntervalSince1970, provider: .claude),
         UsageAccount(id: "team", label: "team", email: "team@example.com", plan: "team",
                      fiveHour: limit(4, hours: 4), fetchedAt: now.timeIntervalSince1970, provider: .claude),
+        UsageAccount(id: "research", label: "research", plan: "pro",
+                     fiveHour: limit(21, hours: 4), sevenDay: limit(46, hours: 72),
+                     fetchedAt: now.timeIntervalSince1970, provider: .claude),
         UsageAccount(id: "codex-work", label: "work", email: "pro@example.com", plan: "pro lite",
                      source: "codex", sevenDay: limit(12, hours: 96), fetchedAt: now.timeIntervalSince1970,
                      provider: .codex, asOf: now.timeIntervalSince1970 - 120, quotaSource: "live"),
@@ -91,6 +94,12 @@ private final class MenuPreviewRow: NSView {
             NSAttributedString(string: "›", attributes: attributes)
                 .draw(at: NSPoint(x: bounds.width - 14, y: 4))
         }
+        if let value = item.badge?.stringValue {
+            let text = NSAttributedString(string: value, attributes: [
+                .font: font, .foregroundColor: NSColor.secondaryLabelColor,
+            ])
+            text.draw(at: NSPoint(x: bounds.width - 22 - text.size().width, y: 4))
+        }
         if !item.keyEquivalent.isEmpty {
             let key = NSAttributedString(string: "⌘" + item.keyEquivalent.uppercased(), attributes: attributes)
             key.draw(at: NSPoint(x: bounds.width - 14 - key.size().width, y: 4))
@@ -140,7 +149,7 @@ func renderPreview(kind: String, path: String, dark: Bool, signedOut: Bool, two:
         let names = AccountShortNames.effective(in: samples, custom: [:])
         for mode in BarAccounts.allCases {
             for metric in BarMetric.allCases {
-                let shown: [UsageAccount] = mode == .all ? samples : (mode == .primarySecondary ? [samples[0], samples[3]] : [samples[0]])
+                let shown: [UsageAccount] = mode == .all ? samples : (mode == .primarySecondary ? [samples[0], samples[4]] : [samples[0]])
                 let title = StatusTitle(accounts: shown, shortNames: names, metric: metric, numbers: true)
                 canvas.statusRows.append((mode.rawValue + " · " + metric.rawValue, title))
             }
@@ -157,7 +166,7 @@ func renderPreview(kind: String, path: String, dark: Bool, signedOut: Bool, two:
         let rowHeight = CGFloat(UsageBarLayout.widgetHeight(count: slots.count))
         canvas = PreviewCanvas(frame: NSRect(x: 0, y: 0, width: 216, height: rowHeight * (two ? 2 : 1)))
         canvas.transparent = true
-        let shownSamples: [UsageAccount] = two ? [samples[0], samples[3]] : [samples[0]]
+        let shownSamples: [UsageAccount] = two ? [samples[0], samples[4]] : [samples[0]]
         for (index, account) in shownSamples.enumerated() {
             let widget = WidgetView(frame: NSRect(x: 0, y: canvas.bounds.height - CGFloat(index + 1) * rowHeight,
                                                   width: 216, height: rowHeight))

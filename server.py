@@ -4,10 +4,14 @@
 Reads the Claude Code OAuth credentials from the macOS Keychain and bridge
 account files. Refreshes the machine login, proxies its official usage endpoint,
 and caches minimal Messages probes for inference-only subscription tokens.
-Tokens never leave this process and are never logged or sent to the page.
+Only explicit Mac sync transfers credentials to peers. Never expose them to the page.
 """
+import base64
 import calendar
+import errno
+import fcntl
 import hashlib
+import io
 import json
 import math
 import os
@@ -16,19 +20,24 @@ import select
 import shlex
 import shutil
 import signal
+import struct
 import subprocess
 import tempfile
+import termios
 import threading
 import time
-import urllib.request
 import urllib.error
+import urllib.request
+import urllib.response
+import uuid
+from contextlib import ExitStack
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse, parse_qs, urlencode
+from urllib.parse import unquote, urlparse, parse_qs, urlencode
 
-SERVER_VERSION = "3.8.2"
+SERVER_VERSION = "3.9.0"
 PORT = 8737
 SERVICE = "Claude Code-credentials"
 CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
@@ -76,6 +85,14 @@ def keychain_write(creds):
     )
 
 
+def close_http_error(error):
+    # Apple Python 3.9 skips response initialization for a bodyless HTTPError.
+    # Supply the empty stream newer versions use so close is safe for all owners.
+    if error.fp is None:
+        urllib.response.addinfourl.__init__(error, io.BytesIO(), error.headers, error.filename, error.code)
+    error.close()
+
+
 def refresh_token(creds):
     o = creds["claudeAiOauth"]
     if not o.get("refreshToken"):
@@ -93,6 +110,7 @@ def refresh_token(creds):
         with urllib.request.urlopen(req, timeout=20) as r:
             tok = json.load(r)
     except urllib.error.HTTPError as error:
+        close_http_error(error)
         # 400 invalid_grant / 401 mean the refresh token itself is dead, so no
         # retry can help: report signed out instead of the last known identity
         if error.code in (400, 401):
@@ -219,14 +237,20 @@ def clear_caches():
         _profile_cache.update(at=0.0, key=None, data=None)
 
 
+PROVIDERS = ("claude", "codex", "gemini")
+
+
+def account_command(provider):
+    name = "agy" if provider == "gemini" else provider
+    override = os.environ.get("CLAUDE_USAGE_" + ("AGY" if name == "agy" else name.upper() + "_BIN"))
+    paths = [Path(override).expanduser()] if override else [
+        Path.home() / ".local/bin" / name, Path("/opt/homebrew/bin") / name,
+        Path("/usr/local/bin") / name]
+    return next((str(path) for path in paths if path.is_file() and os.access(path, os.X_OK)), None)
+
+
 def claude_command():
-    for path in (
-            Path.home() / ".local/bin/claude",
-            Path("/opt/homebrew/bin/claude"),
-            Path("/usr/local/bin/claude")):
-        if path.is_file():
-            return str(path)
-    return None
+    return account_command("claude")
 
 
 def signed_out_usage():
@@ -261,6 +285,7 @@ def fetch_usage():
                 with urllib.request.urlopen(req, timeout=20) as r:
                     raw = json.load(r)
             except urllib.error.HTTPError as e:
+                close_http_error(e)
                 if e.code == 401:  # stale token despite expiresAt: force refresh once
                     with _oauth_lock:
                         token = refresh_token(keychain_read())
@@ -333,6 +358,10 @@ def read_app_accounts():
         config = json.loads((app_accounts_dir() / "accounts.json").read_text(encoding="utf-8"))
         if not isinstance(config, dict) or not isinstance(config.get("accounts"), list):
             raise ValueError()
+        for key in ("order", "sync_hosts"):
+            values = config.get(key, [])
+            if not isinstance(values, list) or not all(isinstance(value, str) for value in values):
+                raise ValueError()
         ids = set()
         for account in config["accounts"]:
             if (not isinstance(account, dict)
@@ -361,7 +390,7 @@ def app_registry():
     accounts = []
     for entry in entries:
         account = {key: entry[key] for key in ("id", "provider", "label")}
-        account.update(source="app", machine_login=False, email=None, plan=None, expires_at=None)
+        account.update(source="app", origin="app", machine_login=False, email=None, plan=None, expires_at=None)
         if entry["provider"] == "claude":
             try:
                 token = (app_accounts_dir() / "tokens" / (entry["id"] + ".token")).read_text()
@@ -370,6 +399,9 @@ def app_registry():
             except (OSError, UnicodeError):
                 token = ""
             account["_token"] = token
+            metadata = sidecar(app_accounts_dir() / "tokens" / (entry["id"] + ".token"))
+            for key in ("org_uuid", "expires_at", "email", "plan"):
+                account[key] = public_text(metadata.get(key))
         else:
             account["_home"] = entry["home"]
         accounts.append(account)
@@ -424,18 +456,280 @@ def write_app_accounts(config):
         raise AccountConfigError("Account registry is unwritable.") from None
 
 
-def add_app_account(update):
-    provider = update.get("provider")
-    if provider not in ("claude", "codex", "gemini"):
+LAST_AUTOMATIC = "Set another account to Automatic first."
+DIFFERENT_ACCOUNT = "That is a different account from before."
+GEMINI_TOKEN = ".gemini/antigravity-cli/antigravity-oauth-token"
+ENV_LINE = re.compile(r"""^([ \t]*(?:export[ \t]+)?([A-Z0-9_]+)[ \t]*=[ \t]*)(["']?)(.*?)\3([ \t]*(?:#.*)?)(\r?\n)?$""")
+
+
+def bridge_path(provider):
+    key = "CLAUDE_USAGE_" + ("BRIDGE" if provider == "claude" else provider.upper()) + "_ENV"
+    path = Path(os.environ.get(key, str(Path.home() / ".config" / (provider + "-bridge") / "env")))
+    return path.expanduser() if provider == "claude" else path
+
+
+def bridge_directory():
+    return Path(os.environ.get("CLAUDE_USAGE_ACCOUNTS_DIR", "~/.config/claude-bridge/accounts")).expanduser()
+
+
+def bridge_values(provider):
+    try:
+        lines = bridge_path(provider).read_text(encoding="utf-8", errors="surrogateescape").splitlines()
+    except (OSError, UnicodeError):
+        return {}
+    values = {}
+    for line in lines:
+        match = ENV_LINE.match(line)
+        if match and (provider == "gemini" or not values.get(match[2])):
+            values[match[2]] = match[4].strip()
+    return values
+
+
+def private_write(path, data, exclusive=False):
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if exclusive:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as output:
+            output.write(data)
+        return
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as output:
+        output.write(data)
+    os.replace(output.name, path)
+
+
+def private_json(path, value):
+    private_write(path, (json.dumps(value, indent=2, ensure_ascii=False) + "\n").encode())
+
+
+def entry_label(entry):
+    return entry.partition(":")[0].strip()
+
+
+class Bridge:
+    """One editable snapshot. Only the routing lists belong to this editor."""
+    def __init__(self, provider):
+        self.path = bridge_path(provider)
+        self.prefix = provider.upper() + "_BRIDGE_"
+        self.separators = {"ACCOUNTS": ",", "MANUAL_ACCOUNTS": ","}
+        if provider == "codex":
+            self.separators["ACCOUNT_PATHS"] = ";"
+        if provider == "gemini":
+            self.separators.update(ACCOUNT_MODELS=";", PLAN_ENDS=",")
+        try:
+            self.raw = self.path.read_bytes()
+        except FileNotFoundError:
+            self.raw = b""
+        self.lines = self.raw.decode("utf-8", "surrogateescape").splitlines(keepends=True)
+        self.styles = {}
+        self.original = {}
+        self.entries = {key: [] for key in self.separators}
+        for i, line in enumerate(self.lines):
+            match = ENV_LINE.match(line)
+            if not match or not match[2].startswith(self.prefix):
+                continue
+            key = match[2][len(self.prefix):]
+            if key not in self.entries:
+                continue
+            if key in self.styles:
+                raise AccountConfigError("The account list is defined twice.")
+            self.styles[key] = (i, match[1], match[3], match[5], match[6] or "")
+            items = [v.strip() for v in match[4].split(self.separators[key]) if v.strip()]
+            self.original[key] = items
+            self.entries[key] = list(items)
+        self.accounts = self.entries["ACCOUNTS"]
+        self.store = "envoy" if self.accounts else "app"
+        # Repair stale references on any edit, before a new label can inherit one.
+        labels = {entry_label(item) for item in self.accounts}
+        for key, items in self.entries.items():
+            if key == "MANUAL_ACCOUNTS":
+                items[:] = [item for item in items if item in labels]
+            elif key != "ACCOUNTS":
+                items[:] = [item for item in items if entry_label(item) in labels]
+        self.manual = self.entries["MANUAL_ACCOUNTS"]
+
+    def mode(self, label):
+        if any(entry_label(item) == label for item in self.accounts):
+            return "manual" if label in self.manual else "automatic"
+        return None
+
+    def use(self, label, mode):
+        if not self.mode(label) or mode not in ("automatic", "manual"):
+            raise AccountConfigError("Choose Automatic or Only when named for an Envoy account.")
+        if mode == "automatic":
+            self.manual[:] = [item for item in self.manual if item != label]
+        elif label not in self.manual:
+            self.manual.append(label)
+        self.validate()
+
+    def validate(self):
+        if self.accounts and all(entry_label(item) in self.manual for item in self.accounts):
+            raise AccountConfigError(LAST_AUTOMATIC)
+
+    def add(self, label, source):
+        if any(c in source for c in ",\r\n\0\"'#") or source != source.strip():
+            raise AccountConfigError("Choose a folder without quotes, commas or number signs.")
+        self.accounts.append(label + ":" + source)
+        if len(self.accounts) > 1:
+            self.use(label, "manual")
+
+    def remove(self, label, manifest):
+        taken = {}
+        for key, items in self.entries.items():
+            matches = [[i, item] for i, item in enumerate(items) if entry_label(item) == label]
+            if matches:
+                taken[key] = matches
+                items[:] = [item for item in items if entry_label(item) != label]
+        manifest["entries"] = taken
+        manifest["styles"] = {key: style[:3] for key, style in self.styles.items() if key in taken}
+        self.validate()
+
+    def restore(self, manifest):
+        only = not self.accounts
+        for key, matches in manifest["entries"].items():
+            if key == "MANUAL_ACCOUNTS" and only:
+                continue
+            for index, item in matches:
+                self.entries[key].insert(index, item)
+        self.validate()
+
+    def save(self, styles=None):
+        self.validate()
+        newline = "\r\n" if b"\r\n" in self.raw else "\n"
+        lines = list(self.lines)
+        additions = []
+        for key, items in self.entries.items():
+            remove = not self.accounts and key in ("ACCOUNTS", "MANUAL_ACCOUNTS") and (
+                self.store == "envoy" or bool(self.original.get("MANUAL_ACCOUNTS")))
+            if items == self.original.get(key, []) and not (remove and key in self.styles):
+                continue
+            if key in self.styles:
+                index, prefix, quote, tail, ending = self.styles[key]
+                # Envoy reads inline comments as part of the value.
+                comment = tail + newline if "#" in tail else ""
+                tail = "" if comment else tail
+                lines[index] = comment
+                if items or (not remove and key == "MANUAL_ACCOUNTS"):
+                    lines[index] += prefix + quote + self.separators[key].join(items) + quote + tail + ending
+            elif items:
+                index, prefix, quote = (styles or {}).get(key, (len(lines), self.prefix + key + "=", ""))
+                additions.append((index, prefix + quote + self.separators[key].join(items) + quote + newline))
+        for index, line in sorted(additions, key=lambda item: item[0]):
+            if index >= len(lines) and lines and lines[-1] and not lines[-1].endswith("\n"):
+                lines[-1] += newline
+            lines.insert(index, line)
+        data = "".join(lines).encode("utf-8", "surrogateescape")
+        if data == self.raw:
+            return
+        if self.raw and not self.path.exists():
+            raise AccountConfigError("The account list changed. Try again.")
+        if self.path.exists():
+            if self.path.read_bytes() != self.raw:
+                raise AccountConfigError("The account list changed. Try again.")
+            backup = self.path.with_name(self.path.name + time.strftime(".bak-%Y-%m-%d", time.localtime(time.time())))
+            if not backup.exists():
+                private_write(backup, self.raw, exclusive=True)
+        private_write(self.path, data)
+
+
+def account_label(provider, label, store):
+    if provider not in PROVIDERS:
         raise AccountConfigError("Choose Claude, Codex or Gemini.")
-    label = widget_label(update.get("label"), AccountConfigError)
-    home = None
-    resolved_home = None
+    label = widget_label(label, AccountConfigError).strip()
+    if label in (".", ".."):
+        raise AccountConfigError("Choose another account name.")
+    if store == "envoy":
+        if provider == "gemini":
+            label = re.sub("[^a-z0-9-]+", "-", label.lower())
+        else:
+            label = re.sub(" +", "-", label)
+    if not public_text(label) or (store == "envoy" and provider == "gemini" and not label.strip("-")):
+        raise AccountConfigError("Choose another account name.")
+    return label
+
+
+def token_path(account):
+    if account["origin"] == "app":
+        return app_accounts_dir() / "tokens" / (account["id"] + ".token")
+    return account.get("_path", bridge_directory() / (account["label"] + ".token"))
+
+
+def sidecar(path):
+    try:
+        data = json.loads(path.with_suffix(".json").read_text())
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def credential_path(account):
+    if account["provider"] == "claude":
+        return token_path(account)
+    return Path(account["_home"]) / ("auth.json" if account["provider"] == "codex" else GEMINI_TOKEN)
+
+
+def find_account(accounts, identifier):
+    account = next((a for a in accounts if a["id"] == identifier), None)
+    if not account:
+        raise AccountConfigError("Unknown account")
+    return account
+
+
+def require_removable(account):
+    if not account["removable"]:
+        raise AccountConfigError(account["label"] + " is managed outside Claude Usage. Hide it instead.")
+
+
+def check_new(provider, label, home, accounts, bridge):
+    check_account_duplicates(provider, label, home, accounts)
+    if any(entry_label(item).casefold() == label.casefold() for item in bridge.accounts):
+        raise AccountConfigError("An account with that label already exists for this provider.")
+
+
+def move_private(source, target, undo):
+    if target.exists() or target.is_symlink():
+        raise AccountConfigError("A saved file is already in that location.")
+    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if source.is_symlink() or not source.is_file():
+        raise AccountConfigError("Choose a regular credential file.")
+    os.chmod(source, 0o600)
+    os.replace(source, target)
+    undo.callback(os.replace, target, source)
+
+
+def save_credential(account, data, metadata, undo, replace=False):
+    path = credential_path(account)
+    files = [(path, data)]
+    if account["provider"] == "claude":
+        files.append((path.with_suffix(".json"), (json.dumps(metadata, indent=2) + "\n").encode()))
+    backup = app_accounts_dir() / "previous" / uuid.uuid4().hex
+    for target, content in files:
+        if target.exists() or target.is_symlink():
+            if not replace:
+                raise AccountConfigError("A credential already exists. Choose another name.")
+            move_private(target, backup / target.name, undo)
+        if target != path and not metadata:
+            continue
+        if isinstance(content, Path):
+            move_private(content, target, undo)
+            continue
+        # Write completely before publishing. Rollback retains the new file too.
+        target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as output:
+            output.write(content)
+        move_private(Path(output.name), target, undo)
+
+
+def add_app_account(update, metadata=None, forward=True, credential=None, snapshot=None):
+    provider = update.get("provider")
+    if provider not in PROVIDERS:
+        raise AccountConfigError("Choose Claude, Codex or Gemini.")
+    label = account_label(provider, update.get("label"), Bridge(provider).store)
+    home = resolved_home = None
     if provider == "claude":
         token = update.get("token")
-        if (not isinstance(token, str) or not token.startswith("sk-ant-oat01-")
-                or len(token) <= len("sk-ant-oat01-") or any(c.isspace() for c in token)):
+        if not isinstance(token, str) or not re.fullmatch(r"sk-ant-oat01-[A-Za-z0-9_-]+", token):
             raise AccountConfigError("Enter a valid Claude setup token without whitespace.")
+        credential = token.encode()
     else:
         try:
             value = update.get("home")
@@ -444,101 +738,492 @@ def add_app_account(update):
             path = Path(value).expanduser()
             if not path.is_absolute() or not path.is_dir():
                 raise ValueError()
-            if provider == "codex":
-                if not (path / "auth.json").is_file():
+            if credential is None:
+                if provider == "codex":
+                    if not (path / "auth.json").is_file():
+                        raise ValueError()
+                elif not (path / GEMINI_TOKEN).read_bytes().strip():
                     raise ValueError()
-            elif not (path / ".gemini/antigravity-cli/antigravity-oauth-token").read_bytes().strip():
-                raise ValueError()
             home = str(path)
             resolved_home = path.resolve()
         except (OSError, ValueError, RuntimeError):
             message = ("Choose an existing home directory containing auth.json." if provider == "codex" else
                        "Choose an existing home directory with a non-empty Gemini antigravity token.")
             raise AccountConfigError(message) from None
-    # Registry discovery can fetch the machine profile. Never hold the write
-    # lock while waiting for Keychain or the network; re-check app races below.
-    accounts = account_registry()
-    check_account_duplicates(provider, label, resolved_home, accounts)
-    with _app_accounts_lock:
+    if snapshot is None:
+        snapshot = account_registry()
+    check_account_duplicates(provider, label, resolved_home, snapshot)
+    with _app_accounts_lock, ExitStack() as undo:
         config = read_app_accounts()
-        check_account_duplicates(provider, label, resolved_home, config["accounts"])
+        bridge = Bridge(provider)
+        label = account_label(provider, update.get("label"), bridge.store)
+        accounts = file_accounts()
+        check_new(provider, label, resolved_home, accounts, bridge)
         directory = app_accounts_dir()
-        used = {a["id"] for a in accounts + config["accounts"]}
-        used.update(p.stem for p in (directory / "tokens").glob("*.token"))
-        removed = [p.name for p in (directory / "removed").glob("*")]
-        identifier = unique_widget_id("app-", label, used, removed)
-        entry = {"id": identifier, "provider": provider, "label": label, "home": home,
-                 "added_at": datetime.fromtimestamp(time.time(), CREDITS_TIMEZONE).isoformat(timespec="seconds")}
-        if provider == "claude":
+        used = {a["id"] for a in accounts + snapshot}
+        if bridge.store == "app":
+            used.update(p.stem for p in (directory / "tokens").glob("*"))
+            removed = [p.name for p in (directory / "removed").glob("*")]
+            identifier = unique_widget_id("app-", label, used, removed)
+            config["accounts"].append({"id": identifier, "provider": provider, "label": label,
+                                       "home": home, "added_at": account_timestamp()})
+        else:
+            identifier = label if provider == "claude" else provider + "-" + label
+            if identifier in used or identifier == "machine":
+                raise AccountConfigError("Choose another account name.")
+            bridge.add(label, home or str(bridge_directory() / (label + ".token")))
+        account = {"id": identifier, "label": label, "provider": provider,
+                   "source": "app" if bridge.store == "app" else "token" if provider == "claude" else provider,
+                   "removable": True, "origin": bridge.store}
+        queue_change("add", account, config, forward, undo)
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if provider == "claude" and bridge.store == "app" and not metadata:
             try:
-                directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-                tokens = directory / "tokens"
-                tokens.mkdir(mode=0o700, exist_ok=True)
-                fd = os.open(tokens / (identifier + ".token"), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-                with os.fdopen(fd, "w", encoding="utf-8") as output:
-                    output.write(token)
-            except (OSError, UnicodeError):
+                private_write(token_path(account), credential, exclusive=True)
+            except OSError:
                 raise AccountConfigError("Account token could not be saved.") from None
-        config["accounts"].append(entry)
-        write_app_accounts(config)
-    return {"id": identifier, "label": public_text(label), "provider": provider,
-            "source": "app", "removable": True, "origin": "app"}
+        elif credential is not None:
+            # Our own Codex or Gemini folder outlives a removed account. Keep its old login aside.
+            save_credential(dict(account, _home=home), credential, metadata, undo, replace=provider != "claude")
+        bridge.save()
+        if bridge.store == "app":
+            write_app_accounts(config)
+        undo.pop_all()
+    return account
 
 
-def remove_app_account(update):
+def file_accounts():
+    # This view is safe under the registry lock. No Keychain or profile calls.
+    return discover_accounts(False)
+
+
+def account_timestamp():
+    return datetime.fromtimestamp(time.time(), CREDITS_TIMEZONE).isoformat(timespec="seconds")
+
+
+def removed_accounts():
+    removed = []
+    for path in sorted((app_accounts_dir() / "removed").glob("*/manifest.json")):
+        try:
+            manifest = json.loads(path.read_text())
+            if not public_text(manifest["label"]) or manifest["provider"] not in PROVIDERS:
+                continue
+            removed.append(dict(archive=path.parent.name, **{
+                key: manifest[key] for key in ("label", "provider", "removed_at")}))
+        except (OSError, ValueError, TypeError, KeyError):
+            continue
+    return sorted(removed, key=lambda item: item["removed_at"], reverse=True)
+
+
+def remove_app_account(update, forward=True):
     identifier = update.get("id")
-    if not isinstance(identifier, str):
-        raise AccountConfigError("Unknown account")
+    if forward:
+        require_removable(find_account(account_registry(), identifier))
+    with _app_accounts_lock, ExitStack() as undo:
+        config = read_app_accounts()
+        account = find_account(file_accounts(), identifier)
+        require_removable(account)
+        provider, label, store = account["provider"], account["label"], account["origin"]
+        bridge = Bridge(provider)
+        manifest = dict(provider=provider, label=label, store=store, id=identifier,
+                        removed_at=account_timestamp(), use_mode=account["use_mode"],
+                        home=account.get("_home"))
+        if store == "app":
+            entries = config["accounts"]
+            index = next(i for i, item in enumerate(entries) if item["id"] == identifier)
+            manifest.update(position=index, account=entries.pop(index))
+        else:
+            bridge.remove(label, manifest)
+            manifest["position"] = manifest["entries"].get("ACCOUNTS", [[None]])[0][0]
+        if "/" in identifier or len(identifier.encode()) > 210:
+            raise AccountConfigError("Choose a shorter account name without slashes.")
+        archive = identifier + "-" + uuid.uuid4().hex
+        app_accounts_dir().mkdir(mode=0o700, parents=True, exist_ok=True)
+        folder = app_accounts_dir() / "removed" / archive
+        folder.mkdir(mode=0o700, parents=True)
+        if provider == "claude":
+            path = token_path(account)
+            manifest["path"] = str(path)
+            for source in (path, path.with_suffix(".json")):
+                if source.exists():
+                    move_private(source, folder / source.name, undo)
+        private_json(folder / "manifest.json", manifest)
+        undo.callback(os.replace, folder / "manifest.json", folder / "failed.json")
+        queue_change("remove", account, config, forward, undo, archive=archive)
+        if store == "app":
+            write_app_accounts(config)
+        else:
+            bridge.save()
+        undo.pop_all()
+        return archive
+
+
+def restore_account(update, forward=True):
+    archive = update.get("archive")
+    with _app_accounts_lock, ExitStack() as undo:
+        if not any(item["archive"] == archive for item in removed_accounts()):
+            raise AccountConfigError("Unknown archive.")
+        folder = app_accounts_dir() / "removed" / archive
+        manifest = json.loads((folder / "manifest.json").read_text())
+        provider, label, store = manifest["provider"], manifest["label"], manifest["store"]
+        config = read_app_accounts()
+        accounts = file_accounts()
+        bridge = Bridge(provider)
+        # Restoring a bridge replaces its implicit Codex home in the registry.
+        if provider == "codex" and store == "envoy":
+            accounts = [a for a in accounts if a["origin"] != "this_mac"]
+        home = Path(manifest["home"]).resolve() if manifest.get("home") else None
+        check_new(provider, label, home, accounts, bridge)
+        if any(item["id"] == manifest["id"] for item in accounts):
+            raise AccountConfigError("That account is already in use.")
+        if store == "app":
+            config["accounts"].insert(manifest["position"], manifest["account"])
+        else:
+            bridge.restore(manifest)
+        if provider == "claude":
+            path = Path(manifest["path"])
+            for target in (path, path.with_suffix(".json")):
+                if (folder / target.name).exists():
+                    move_private(folder / target.name, target, undo)
+        move_private(folder / "manifest.json", folder / "restored.json", undo)
+        queue_change("restore", manifest, config, forward, undo)
+        if store == "app":
+            write_app_accounts(config)
+        else:
+            bridge.save(manifest.get("styles"))
+        undo.pop_all()
+
+
+def use_account(update, forward=True):
+    identifier = update.get("id")
+    if forward:
+        require_removable(find_account(account_registry(), identifier))
+    with _app_accounts_lock, ExitStack() as undo:
+        account = find_account(file_accounts(), identifier)
+        if not account["use_mode"]:
+            raise AccountConfigError("This account has no Envoy setting.")
+        bridge = Bridge(account["provider"])
+        bridge.use(account["label"], update.get("mode"))
+        if account["use_mode"] != update["mode"]:
+            queue_change("use", account, read_app_accounts(), forward, undo, mode=update["mode"])
+        bridge.save()
+        undo.pop_all()
+
+
+def order_accounts(update, forward=True):
+    ids = update.get("ids")
+    if not isinstance(ids, list) or not all(isinstance(item, str) for item in ids):
+        raise AccountConfigError("Choose an account order.")
+    snapshot = account_registry() if forward else file_accounts()
+    with _app_accounts_lock, ExitStack() as undo:
+        config = read_app_accounts()
+        known = {a["id"]: a for a in snapshot}
+        order = list(dict.fromkeys(item for item in ids if item in known))
+        if order != config.get("order"):
+            config["order"] = order
+            queue_change("order", None, config, forward, undo,
+                         accounts=[account_reference(known[item]) for item in order if known[item]["removable"]])
+            write_app_accounts(config)
+        undo.pop_all()
+
+
+def account_reference(account):
+    if "/" in account["label"] or not public_text(account["label"]):
+        raise AccountConfigError("This account name cannot be synced.")
+    return {"provider": account["provider"], "label": account["label"]}
+
+
+def valid_host(host):
+    return public_text(host) and re.fullmatch(r"(?!-)[A-Za-z0-9._@-]+", host)
+
+
+def sync_hosts(config):
+    return [host for host in config.get("sync_hosts", []) if valid_host(host)]
+
+
+def queue_path():
+    return app_accounts_dir() / "sync-queue.json"
+
+
+def read_queue():
+    try:
+        return json.loads(queue_path().read_text())
+    except FileNotFoundError:
+        return {}
+
+
+def set_sync_hosts(update):
+    hosts = update.get("hosts")
+    if not isinstance(hosts, list) or not all(map(valid_host, hosts)) or len(set(hosts)) != len(hosts):
+        raise AccountConfigError("Enter each SSH host name once, without spaces or a leading hyphen.")
     with _app_accounts_lock:
         config = read_app_accounts()
-        entry = next((a for a in config["accounts"] if a["id"] == identifier), None)
-        if entry is None:
-            account = next((a for a in account_registry() if a["id"] == identifier), None)
-            if account is None:
-                raise AccountConfigError("Unknown account")
-            label = public_text(account["label"]) or "This account"
-            raise AccountConfigError(label + " is managed outside Claude Usage. Hide it instead.")
-        token = app_accounts_dir() / "tokens" / (identifier + ".token")
-        destination = None
-        try:
-            if entry["provider"] == "claude" and token.exists():
-                removed = app_accounts_dir() / "removed"
-                removed.mkdir(mode=0o700, exist_ok=True)
-                stamp = datetime.fromtimestamp(time.time(), CREDITS_TIMEZONE).strftime("%Y%m%d-%H%M%S")
-                name = identifier + "-" + stamp
-                destination = removed / (name + ".token")
-                suffix = 2
-                while destination.exists():
-                    destination = removed / (name + "-" + str(suffix) + ".token")
-                    suffix += 1
-                os.chmod(token, 0o600)
-                os.replace(token, destination)
-            config["accounts"].remove(entry)
-            write_app_accounts(config)
-        except (OSError, AccountConfigError):
-            if destination is not None and destination.exists():
-                try:
-                    os.replace(destination, token)
-                except OSError:
-                    # A failed rollback still leaves the credential in removed/.
-                    pass
-            raise AccountConfigError("Account could not be removed.") from None
-        return str(destination.relative_to(app_accounts_dir())) if destination is not None else None
+        config["sync_hosts"] = hosts
+        queue = read_queue()
+        write_app_accounts(config)
+        if queue:
+            private_json(queue_path(), {host: queue[host] for host in hosts if host in queue})
+        sync_delivery.start(hosts)
 
 
-def codex_registry():
-    env = Path(os.environ.get("CLAUDE_USAGE_CODEX_ENV",
-                              str(Path.home() / ".config/codex-bridge/env")))
-    value = None
+def queue_change(action, account, config, forward, undo, **extra):
+    if not forward or (action in ("add", "signin") and account["provider"] == "codex"):
+        return
+    hosts = sync_hosts(config)
+    if not hosts:
+        return
+    archive = extra.pop("archive", None)
+    change = dict(action=action, **extra)
+    if account:
+        change.update(account_reference(account))
+    queue = read_queue()
+    undo.callback(private_json, queue_path(), read_queue())
+    for host in hosts:
+        jobs = queue.setdefault(host, [])
+        if archive and account["provider"] != "codex":
+            # A later add may reuse this label before this host comes online.
+            for job in jobs:
+                if (job["action"] in ("add", "signin", "restore")
+                        and account_reference(job) == account_reference(account)):
+                    job.setdefault("archive", archive)
+        jobs.append(change)
+    private_json(queue_path(), queue)
+    # Workers take the same lock before reading, so only see committed changes.
+    sync_delivery.start(hosts)
+
+
+def matching_account(items, reference):
+    return next((item for item in items if item["provider"] == reference["provider"]
+                 and item["label"] == reference["label"]), None)
+
+
+def sync_payload(change):
+    if change["action"] == "order":
+        return {"action": "order", "accounts": [account_reference(item) for item in change["accounts"]]}
+    payload = dict(account_reference(change), action=change["action"])
+    if change["action"] == "use":
+        payload["mode"] = change["mode"]
+    archive = change.get("archive")
+    if change["action"] not in ("add", "signin", "restore") or change["provider"] == "codex":
+        return payload
+    removed = removed_accounts() if archive else []
+    archived = next((item for item in removed if item["archive"] == archive), None)
+    account = None if archived else matching_account(file_accounts(), change)
+    if account:
+        path = credential_path(account)
+    else:
+        archived = archived or matching_account(removed_accounts(), change)
+        if not archived:
+            raise AccountConfigError("The account is no longer available.")
+        folder = app_accounts_dir() / "removed" / archived["archive"]
+        manifest = json.loads((folder / "manifest.json").read_text())
+        path = (folder / Path(manifest["path"]).name if change["provider"] == "claude"
+                else Path(manifest["home"]) / GEMINI_TOKEN)
+    if change["provider"] == "claude":
+        token = path.read_text().strip()
+        if not re.fullmatch(r"sk-ant-oat01-[A-Za-z0-9_-]+", token):
+            raise AccountConfigError("Sign in again to sync this account.")
+        payload["token"] = token
+        info = sidecar(path)
+        for key in ("org_uuid", "created_at", "expires_at"):
+            value = public_text(info.get(key))
+            if value and "/" not in value:
+                payload[key] = value
+    else:
+        payload["credential"] = base64.b64encode(path.read_bytes()).decode("ascii")
+    return payload
+
+
+def ssh_apply(host, payload):
+    body = json.dumps(payload, separators=(",", ":")).encode()
+    if len(body) > 65536:
+        return {"ok": False, "error": "This account change is too large to sync."}
+    if not valid_host(host):
+        return None
+    # ssh concatenates remote arguments. Quote the two header values for that shell.
+    command = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", host,
+               "curl", "-sS", "--max-time", "60", "-H", "'X-Widget: 1'",
+               "-H", "'Content-Type: application/json'", "--data-binary", "@-",
+               "http://127.0.0.1:8737/api/accounts/sync/apply"]
+    result = subprocess.run(command, input=body, stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, timeout=75)
+    if result.returncode:
+        return None
     try:
-        for line in env.read_text().splitlines():
-            line = line.strip()
-            if line.startswith("export "):
-                line = line[7:].lstrip()
-            if line.startswith("CODEX_BRIDGE_ACCOUNTS="):
-                value = line.split("=", 1)[1].strip().strip("\"'")
-    except (OSError, UnicodeError):
-        pass
+        return json.loads(result.stdout)
+    except ValueError:
+        return None
+
+
+class SyncDelivery:
+    def __init__(self, transport, clock=time.monotonic):
+        self.transport = transport
+        self.clock = clock
+        self.retry = {}
+        self.errors = {}
+        self.active = set()
+
+    def start(self, hosts):
+        # Called under the registry lock. Each host can progress independently.
+        for host in hosts:
+            if host not in self.active:
+                self.active.add(host)
+                threading.Thread(target=self.drain, args=(host,), daemon=True).start()
+
+    def drain(self, host):
+        while True:
+            try:
+                with _app_accounts_lock:
+                    pending = read_queue().get(host, [])
+                    if (not pending or host not in sync_hosts(read_app_accounts())
+                            or self.clock() < self.retry.get(host, 0)):
+                        self.active.discard(host)
+                        return
+                    change = pending[0]
+                    try:
+                        payload = sync_payload(change)
+                    except AccountConfigError as error:
+                        payload = None
+                        reply = {"ok": False, "error": str(error)}
+                if payload is not None:
+                    reply = self.transport(host, payload)
+                    # An old peer cannot handle any queued changes until upgraded.
+                    if (not isinstance(reply, dict) or type(reply.get("ok")) is not bool
+                            or reply.get("error") == "not_found"):
+                        raise ValueError()
+                with _app_accounts_lock:
+                    queue = read_queue()
+                    if queue.get(host) and queue[host][0] == change:
+                        queue[host].pop(0)
+                        private_json(queue_path(), queue)
+                        if reply["ok"]:
+                            self.errors.pop(host, None)
+                        else:
+                            message = public_text(reply.get("error"))
+                            self.errors[host] = message or "Could not apply this account change."
+                    self.retry.pop(host, None)
+            except Exception:
+                with _app_accounts_lock:
+                    self.retry[host] = self.clock() + 300
+                    self.errors.setdefault(host, "Could not sync. Will retry in five minutes.")
+                    self.active.discard(host)
+                    timer = threading.Timer(300, self.retry_host, (host,))
+                    timer.daemon = True
+                    timer.start()
+                return
+
+    def retry_host(self, host):
+        with _app_accounts_lock:
+            if host in sync_hosts(read_app_accounts()):
+                self.start([host])
+
+
+sync_delivery = SyncDelivery(ssh_apply)
+
+
+def account_setup():
+    providers = {p: {"available": bool(account_command(p)), "store": Bridge(p).store} for p in PROVIDERS}
+    with _app_accounts_lock:
+        hosts = sync_hosts(read_app_accounts())
+        queue = read_queue() if hosts else {}
+        rows = [{"host": host, "pending": len(queue.get(host, [])),
+                 "error": sync_delivery.errors.get(host)}
+                for host in hosts]
+    return {"providers": providers, "sync": {"hosts": rows}}
+
+
+def new_home(provider, label):
+    app_accounts_dir().mkdir(mode=0o700, parents=True, exist_ok=True)
+    home = app_accounts_dir() / provider / label
+    if provider == "gemini":
+        home = home / "home"
+    home.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return home
+
+
+def replace_credential(account, data, metadata, forward):
+    with _app_accounts_lock, ExitStack() as undo:
+        current = find_account(file_accounts(), account["id"])
+        require_removable(current)
+        if (account_reference(current) != account_reference(account)
+                or credential_path(current) != credential_path(account)
+                or current.get("_token") != account.get("_token")):
+            raise AccountConfigError("The account changed. Try again.")
+        if current.get("org_uuid") and current["org_uuid"] != metadata.get("org_uuid"):
+            raise AccountConfigError(DIFFERENT_ACCOUNT)
+        queue_change("signin", current, read_app_accounts(), forward, undo)
+        save_credential(current, data, metadata, undo, replace=True)
+        undo.pop_all()
+        with _registry_lock:
+            _account_states.pop(current["id"], None)
+
+
+def apply_sync(update):
+    action = update.get("action")
+    accounts = file_accounts()
+    if action == "order" and isinstance(update.get("accounts"), list):
+        matches = [matching_account(accounts, ref) for ref in update["accounts"]]
+        if any(matches) or not matches:
+            order_accounts({"ids": [a["id"] for a in matches if a]}, forward=False)
+        return
+    provider = update.get("provider")
+    if provider not in PROVIDERS or action not in ("add", "remove", "signin", "restore", "use"):
+        raise AccountConfigError("Unknown sync change.")
+    label = account_label(provider, update.get("label"), Bridge(provider).store)
+    reference = {"provider": provider, "label": label}
+    account = matching_account(accounts, reference)
+    if action == "remove":
+        if account and account["removable"]:
+            remove_app_account({"id": account["id"]}, forward=False)
+        return
+    if action == "use":
+        if account and account["use_mode"]:
+            use_account({"id": account["id"], "mode": update.get("mode")}, forward=False)
+        return
+    if action == "restore" and (not account or account["origin"] == "this_mac"):
+        removed = matching_account(removed_accounts(), reference)
+        if removed:
+            restore_account(removed, forward=False)
+            return
+    if provider == "codex":
+        return
+    metadata = {}
+    if provider == "claude":
+        token = update.get("token")
+        if not isinstance(token, str) or not re.fullmatch(r"sk-ant-oat01-[A-Za-z0-9_-]+", token):
+            raise AccountConfigError("Invalid Claude credential.")
+        data = token.encode()
+        if public_text(update.get("org_uuid")):
+            metadata = claude_metadata(label, update["org_uuid"])
+            for key in ("created_at", "expires_at"):
+                if public_text(update.get(key)):
+                    metadata[key] = update[key]
+    else:
+        data = base64.b64decode(update.get("credential", ""), validate=True)
+        if not data.strip():
+            raise AccountConfigError("Invalid Gemini credential.")
+    if account:
+        require_removable(account)
+        path = credential_path(account)
+        if path.exists() and (path.read_bytes().strip() if provider == "claude" else path.read_bytes()) == data:
+            return
+        if action != "signin":
+            raise AccountConfigError("That account has a different credential on this Mac.")
+        replace_credential(account, data, metadata, False)
+    elif provider == "claude":
+        add_app_account(dict(reference, token=token), metadata, False, snapshot=accounts)
+    else:
+        home = new_home(provider, label)
+        path = home / GEMINI_TOKEN
+        if path.exists() and path.read_bytes() == data:
+            data = None
+        add_app_account(dict(reference, home=str(home)), forward=False, credential=data, snapshot=accounts)
+
+
+def codex_registry(values=None):
+    if values is None:
+        values = bridge_values("codex")
+    value = values.get("CODEX_BRIDGE_ACCOUNTS")
     if value is None:
         home = Path.home() / ".codex"
         value = "codex:" + str(home) if home.is_dir() else ""
@@ -547,7 +1232,7 @@ def codex_registry():
     for entry in value.split(","):
         label, separator, home = entry.strip().partition(":")
         label, home = label.strip(), home.strip()
-        if not separator or not public_text(label) or not home or label in labels:
+        if not separator or not public_text(label) or "/" in label or not home or label in labels:
             continue
         labels.add(label)
         if home == "~" or home.startswith("~/"):
@@ -567,20 +1252,9 @@ def codex_seconds():
         return 300
 
 
-def gemini_registry():
-    env = Path(os.environ.get("CLAUDE_USAGE_GEMINI_ENV",
-                              str(Path.home() / ".config/gemini-bridge/env")))
-    values = {}
-    try:
-        for line in env.read_text().splitlines():
-            line = line.strip()
-            if line.startswith("export "):
-                line = line[7:].lstrip()
-            key, separator, value = line.partition("=")
-            if separator and key in ("GEMINI_BRIDGE_ACCOUNTS", "GEMINI_BRIDGE_PLAN_ENDS"):
-                values[key] = value.strip().strip("\"'")
-    except (OSError, UnicodeError):
-        pass
+def gemini_registry(values=None):
+    if values is None:
+        values = bridge_values("gemini")
     plan_ends = {}
     for entry in values.get("GEMINI_BRIDGE_PLAN_ENDS", "").split(","):
         label, separator, date = entry.strip().partition(":")
@@ -597,7 +1271,7 @@ def gemini_registry():
     for entry in values.get("GEMINI_BRIDGE_ACCOUNTS", "").split(","):
         label, separator, home = entry.strip().partition(":")
         label, home = label.strip(), home.strip()
-        if not separator or not public_text(label) or not home or label in labels:
+        if not separator or not public_text(label) or "/" in label or not home or label in labels:
             continue
         labels.add(label)
         if home == "~" or home.startswith("~/"):
@@ -617,39 +1291,43 @@ def gemini_seconds():
         return 600
 
 
-def codex_app_server_read(home, timeout=20):
-    # Delegate login handling to the CLI; auth.json is never read here.
+def codex_process(home, binary=None):
     env = os.environ.copy()
     paths = [str(Path.home() / ".local/bin"), "/opt/homebrew/bin", "/usr/local/bin",
              env.get("PATH", "")]
     search_path = os.pathsep.join(paths)
-    binary = env.get("CLAUDE_USAGE_CODEX_BIN")
+    binary = binary or env.get("CLAUDE_USAGE_CODEX_BIN") or account_command("codex")
     if not binary:
-        for path in (Path.home() / ".local/bin/codex", Path("/opt/homebrew/bin/codex"),
-                     Path("/usr/local/bin/codex")):
-            if path.is_file() and os.access(str(path), os.X_OK):
-                binary = str(path)
-                break
-        else:
-            binary = shutil.which("codex", path=search_path)
+        binary = shutil.which("codex", path=search_path)
     if not binary:
         raise FileNotFoundError("codex_not_found")
     env.update(CODEX_HOME=str(home), PATH=os.pathsep.join([str(Path(binary).parent)] + paths))
     env.pop("OPENAI_API_KEY", None)
     env.pop("CODEX_API_KEY", None)
-    deadline = time.monotonic() + timeout
-    process = subprocess.Popen([binary, "app-server"], stdin=subprocess.PIPE,
-                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                               env=env, start_new_session=True, bufsize=0)
-    buffer = b""
+    return subprocess.Popen([binary, "app-server"], stdin=subprocess.PIPE,
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                            env=env, start_new_session=True, bufsize=0)
 
-    def send(message):
-        data = (json.dumps(dict(jsonrpc="2.0", **message)) + "\n").encode()
-        while data:
-            written = process.stdin.write(data)
-            if not written:
-                raise BrokenPipeError("codex_stdin_closed")
-            data = data[written:]
+
+def codex_send(process, message):
+    data = (json.dumps(dict(jsonrpc="2.0", **message)) + "\n").encode()
+    while data:
+        written = process.stdin.write(data)
+        if not written:
+            raise BrokenPipeError("codex_stdin_closed")
+        data = data[written:]
+
+
+def codex_initialize(process):
+    codex_send(process, {"id": 1, "method": "initialize", "params": {
+        "clientInfo": {"name": "claude-usage-widget", "version": SERVER_VERSION}}})
+
+
+def codex_app_server_read(home, timeout=20):
+    # Delegate usage reads to the CLI. Only an explicit sign-in decodes auth.json.
+    deadline = time.monotonic() + timeout
+    process = codex_process(home)
+    buffer = b""
 
     def receive():
         nonlocal buffer
@@ -674,17 +1352,16 @@ def codex_app_server_read(home, timeout=20):
             buffer += chunk
 
     try:
-        send({"id": 1, "method": "initialize", "params": {
-            "clientInfo": {"name": "claude-usage-widget", "version": SERVER_VERSION}}})
+        codex_initialize(process)
         while True:
             message = receive()
             if "error" in message:
                 raise RuntimeError("codex_initialize_error")
             if message.get("id") == 1:
                 break
-        send({"method": "initialized"})
-        send({"id": 2, "method": "account/read", "params": {}})
-        send({"id": 3, "method": "account/rateLimits/read"})
+        codex_send(process, {"method": "initialized"})
+        codex_send(process, {"id": 2, "method": "account/read", "params": {}})
+        codex_send(process, {"id": 3, "method": "account/rateLimits/read"})
         results = {}
         while len(results) < 2:
             message = receive()
@@ -706,7 +1383,7 @@ def codex_app_server_read(home, timeout=20):
             pass
         try:
             process.terminate()
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):
             pass
         try:
             process.wait(timeout=3)
@@ -715,36 +1392,32 @@ def codex_app_server_read(home, timeout=20):
         # Also reap descendants if the app-server's parent exited first.
         try:
             os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):
             pass
         process.wait()
         process.stdout.close()
 
 
 def account_registry():
-    directory = Path(os.environ.get("CLAUDE_USAGE_ACCOUNTS_DIR",
-                                   "~/.config/claude-bridge/accounts")).expanduser()
-    env = Path(os.environ.get("CLAUDE_USAGE_BRIDGE_ENV",
-                             "~/.config/claude-bridge/env")).expanduser()
-    order = []
-    display = []
-    try:
-        for line in env.read_text().splitlines():
-            line = line.strip()
-            if line.startswith("export "):
-                line = line[7:].lstrip()
-            if line.startswith("CLAUDE_BRIDGE_ACCOUNTS="):
-                value = line.split("=", 1)[1].strip().strip("\"'")
-                order = [entry.split(":", 1)[0] for entry in value.split(",")]
-            # Display order only; CLAUDE_BRIDGE_ACCOUNTS stays the bridge's routing order.
-            elif line.startswith("CLAUDE_USAGE_ACCOUNT_ORDER="):
-                value = line.split("=", 1)[1].strip().strip("\"'")
-                display = [label.strip() for label in value.split(",") if label.strip()]
-    except (OSError, UnicodeError):
-        pass
+    return discover_accounts(True)
+
+
+def discover_accounts(include_machine):
+    directory = bridge_directory()
+    values = {provider: bridge_values(provider) for provider in PROVIDERS}
+    claude = values["claude"]
+    sources = {entry_label(value): value.partition(":")[2].strip()
+               for value in claude.get("CLAUDE_BRIDGE_ACCOUNTS", "").split(",") if ":" in value}
+    display = [item.strip() for item in claude.get("CLAUDE_USAGE_ACCOUNT_ORDER", "").split(",") if item.strip()]
+    order = list(sources)
     accounts = []
-    for path in sorted(directory.glob("*.token")):
-        label = path.stem
+    paths = {path.stem: path for path in directory.glob("*.token")}
+    for label, source in sources.items():
+        if source and source != "keychain" and re.fullmatch(r"[A-Za-z0-9._-]+", label):
+            path = Path.home() / Path(source).expanduser()
+            if path.is_file():
+                paths[label] = path
+    for label, path in paths.items():
         if not public_text(label):
             continue
         try:
@@ -754,26 +1427,22 @@ def account_registry():
                 token = ""
         except (OSError, UnicodeError):
             token = ""
-        try:
-            metadata = json.loads(path.with_suffix(".json").read_text())
-            if not isinstance(metadata, dict):
-                metadata = {}
-        except (OSError, ValueError, UnicodeError):
-            metadata = {}
+        metadata = sidecar(path)
         accounts.append({
             "id": label, "label": label,
             "email": public_text(metadata.get("email")),
             "plan": public_text(metadata.get("plan")),
             "expires_at": public_text(metadata.get("expires_at")),
             "org_uuid": public_text(metadata.get("org_uuid")),
-            "source": "token", "machine_login": False, "_token": token,
+            "source": "token", "machine_login": False, "_token": token, "_path": path,
         })
     order = display + order
     ranks = {label: index for index, label in reversed(list(enumerate(order)))}
     accounts.sort(key=lambda a: (ranks.get(a["id"], len(order)), a["id"]))
 
+    app = app_registry()
     try:
-        local = local_account()
+        local = local_account() if include_machine else None
     except Exception:
         local = None
     if local is not None:
@@ -789,8 +1458,8 @@ def account_registry():
                 org = ((remote.get("organization") or {}).get("uuid")
                        if _profile_cache.get("key") == local.get("_fingerprint") else None)
             org = org or local.get("org")
-            match = next((a for a in accounts
-                          if org and a["org_uuid"] == org), None)
+            match = next((a for a in accounts + app
+                          if org and a.get("org_uuid") == org), None)
             machine = match if match is not None else {
                 "id": "machine", "label": "This Mac", "expires_at": None,
             }
@@ -806,12 +1475,477 @@ def account_registry():
                 accounts.append(machine)
     for account in accounts:
         account["provider"] = "claude"
-    accounts += codex_registry() + gemini_registry() + app_registry()
+    accounts += codex_registry(values["codex"]) + gemini_registry(values["gemini"]) + app
     for account in accounts:
-        account["removable"] = account["source"] == "app"
-        account["origin"] = ("app" if account["removable"] else
-                             "this_mac" if account["source"] == "keychain" else "envoy")
+        provider = account["provider"]
+        prefix = provider.upper() + "_BRIDGE_"
+        settings = values[provider]
+        labels = {entry_label(item) for item in settings.get(prefix + "ACCOUNTS", "").split(",")}
+        manual = {item.strip() for item in settings.get(prefix + "MANUAL_ACCOUNTS", "").split(",")}
+        # A matched login uses the Keychain for usage but keeps its file store.
+        machine = (account["id"] == "machine" or
+                   (account["source"] == "codex" and prefix + "ACCOUNTS" not in settings))
+        origin = account.get("origin", "this_mac" if machine else "envoy")
+        mode = None
+        if origin == "envoy" and account["label"] in labels:
+            mode = "manual" if account["label"] in manual else "automatic"
+        account.update(origin=origin, removable=origin != "this_mac", use_mode=mode)
+    try:
+        saved = read_app_accounts().get("order", [])
+    except AccountConfigError:
+        saved = []
+    if saved:
+        ranks = {identifier: i for i, identifier in enumerate(saved)}
+        accounts.sort(key=lambda a: (PROVIDERS.index(a["provider"]), ranks.get(a["id"], len(saved))))
     return accounts
+
+
+SIGNIN_TIMEOUT = 600
+BAD_SIGNIN_CODE = "That code did not work. Try again and copy the whole code."
+_signin_lock = threading.Lock()
+_signins = {}
+FINISHED = ("ready", "failed", "cancelled")
+
+
+def claude_metadata(label, org):
+    now = datetime.fromtimestamp(time.time(), timezone.utc).replace(microsecond=0)
+    return {"label": label, "email_verified": False, "org_uuid": org,
+            "created_at": now.isoformat().replace("+00:00", "Z"),
+            "expires_at": (now + timedelta(days=365)).isoformat().replace("+00:00", "Z"),
+            "created_on": os.uname().nodename}
+
+
+def verify_claude(token, timeout):
+    headers = api_headers(token)
+    headers.update({"anthropic-version": "2023-06-01", "Content-Type": "application/json"})
+    body = {"model": os.environ.get("VERIFY_MODEL", "claude-haiku-5-5"), "max_tokens": 1,
+            "system": "You are Claude Code, Anthropic's official CLI for Claude.",
+            "messages": [{"role": "user", "content": "Reply OK"}]}
+    request = urllib.request.Request(MESSAGES_URL, data=json.dumps(body).encode(), headers=headers)
+    try:
+        # Reuse the redirect-free opener so authorization cannot follow a redirect.
+        with _credits_opener.open(request, timeout=min(timeout, 30)) as response:
+            org = public_text(response.headers.get("anthropic-organization-id"))
+            if org:
+                return org
+    except urllib.error.HTTPError as error:
+        close_http_error(error)
+    except OSError:
+        pass
+    raise AccountConfigError("Could not verify the Claude account. Sign in again.")
+
+
+def terminal_text(data):
+    text = data.decode("utf-8", "replace")
+    text = re.sub(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)", "", text)
+    text = re.sub(r"\x1b\[[0-9;?]*[ -/]*[@-~]", "", text)
+    return re.sub(r"\r+\n?", "\n", re.sub(r"\x1b[@-Z\\-_]", "", text))
+
+
+def setup_token(text):
+    lines = text.splitlines()
+    for i in reversed(range(len(lines))):
+        start = lines[i].rfind("sk-ant-oat01-")
+        if start < 0:
+            continue
+        token = re.match("sk-ant-oat01-[A-Za-z0-9_-]*", lines[i][start:])[0]
+        if not lines[i][start + len(token):].strip():
+            for line in lines[i + 1:]:
+                if not re.fullmatch("[A-Za-z0-9_-]+", line.strip()):
+                    break
+                token += line.strip()
+        if len(token) >= 80:
+            return token
+    raise AccountConfigError("Claude Code did not finish signing in.")
+
+
+def codex_identity(path):
+    try:
+        auth = json.loads(path.read_bytes())
+        encoded = auth["tokens"]["id_token"].split(".")[1]
+        claims = json.loads(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)))
+        plan = (claims.get("https://api.openai.com/auth") or {}).get("chatgpt_plan_type")
+        return public_text(claims.get("email")), public_text(plan or claims.get("chatgpt_plan_type"))
+    except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError):
+        return None, None
+
+
+def signin_url(url):
+    if (not public_text(url) or not public_text(unquote(url)) or not re.fullmatch(r"https://[^\s]+", url)
+            # Claude's own link asks for a pasteable code with the flag code=true.
+            or re.search(r"[?&#](access_token|id_token|refresh_token|token|code(?!=true(&|$)))=", unquote(url), re.I)):
+        raise AccountConfigError("Could not read the sign-in link.")
+    return url
+
+
+def stop_group(process):
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass  # macOS answers EPERM when the group holds only an unreaped child.
+    process.wait()
+    for stream in (process.stdin, process.stdout):
+        if stream:
+            stream.close()
+
+
+class Signin:
+    def __init__(self, provider, label, account, machine):
+        self.provider = provider
+        self.label = label
+        self.account = account
+        self.machine = machine
+        self.info = dict(id=uuid.uuid4().hex, provider=provider, label=label, state="starting",
+                         url=None, manual_url=None, needs_code=provider == "gemini",
+                         account_id=account["id"] if account else None, organization_new=False,
+                         same_as=[], email=None, plan=None, expires_at=None, error=None)
+        self.changed = threading.Condition()
+        self.cancelled = threading.Event()
+        self.confirmed = threading.Event()
+        self.stopped = threading.Event()
+        self.code = None
+        self.deadline = time.monotonic() + SIGNIN_TIMEOUT
+
+    def update(self, **fields):
+        with self.changed:
+            if self.info["state"] not in FINISHED:
+                self.info.update(fields)
+                if self.info["state"] in FINISHED:
+                    self.info.update(url=None, manual_url=None)
+                    self.code = None
+                self.changed.notify_all()
+            return self.info.copy()
+
+    def remaining(self):
+        if self.cancelled.is_set():
+            raise InterruptedError()
+        remaining = self.deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError()
+        return remaining
+
+    def cancel(self):
+        self.cancelled.set()
+        self.confirmed.set()
+        # The worker owns the descriptors. It reaps the group before signalling.
+        self.stopped.wait()
+        return self.update(state="cancelled")
+
+    def read(self, fd):
+        if not select.select([fd], [], [], min(0.05, self.remaining()))[0]:
+            return None
+        try:
+            return os.read(fd, 65536)
+        except OSError as error:
+            if error.errno == errno.EIO:  # EOF on a pty
+                return b""
+            raise
+
+    def exit_status(self, process):
+        # A child can close its terminal or pipe before it actually exits.
+        while process.poll() is None:
+            self.cancelled.wait(min(0.05, self.remaining()))
+        return process.returncode
+
+    def codex(self, binary, home):
+        process = codex_process(home, binary)
+        login_id = None
+        try:
+            codex_initialize(process)
+            buffer = b""
+            while True:
+                chunk = self.read(process.stdout.fileno())
+                if chunk is None:
+                    continue
+                if not chunk:
+                    raise AccountConfigError("Codex stopped before sign-in finished.")
+                buffer += chunk
+                while b"\n" in buffer:
+                    line, buffer = buffer.split(b"\n", 1)
+                    message = json.loads(line)
+                    params = message.get("params") or {}
+                    if message.get("error") or params.get("error"):
+                        if re.search(r"1455|address already in use|port.*(busy|in use)|EADDRINUSE", str(message), re.I):
+                            raise AccountConfigError("Port 1455 is busy. Close the other Codex sign-in and try again.")
+                        raise AccountConfigError("Codex could not sign in. Try again.")
+                    if message.get("id") == 1:
+                        codex_send(process, {"method": "initialized"})
+                        codex_send(process, {"id": 2, "method": "account/login/start", "params": {"type": "chatgpt"}})
+                    elif message.get("id") == 2:
+                        result = message["result"]
+                        login_id = result["loginId"]
+                        self.update(state="waiting", url=signin_url(result["authUrl"]))
+                    elif (message.get("method") == "account/login/completed" and login_id
+                          and params.get("loginId", login_id) == login_id):
+                        if not params.get("success"):
+                            raise AccountConfigError("Codex could not sign in. Try again.")
+                        login_id = None
+                        return
+        finally:
+            if login_id:
+                try:
+                    codex_send(process, {"id": 3, "method": "account/login/cancel", "params": {"loginId": login_id}})
+                    process.wait(timeout=0.15)
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
+            stop_group(process)
+
+    def terminal(self, binary, home, work):
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTHROPIC"))}
+        env["PATH"] = os.pathsep.join([str(Path(binary).parent), "/opt/homebrew/bin", "/usr/local/bin",
+                                       env.get("PATH", "")])
+        env["TERM"] = "xterm-256color"
+        if self.provider == "claude":
+            helper = work / "browser"
+            helper.write_text('#!/bin/sh\numask 077\nprintf "%s\\n" "$1" > "$0.url"\n')
+            helper.chmod(0o700)
+            env["BROWSER"] = str(helper)
+            link = work / "browser.url"
+            args = [binary, "auth", "login"] if self.machine else [binary, "setup-token"]
+        else:
+            env.update(HOME=str(home), AGY_CLI_FORCE_FILE_TOKEN_STORAGE="1",
+                       SSH_CONNECTION="127.0.0.1 1 127.0.0.1 22", SSH_TTY="/dev/tty")
+            args = [binary]
+        with ExitStack() as cleanup:
+            master, slave = os.openpty()
+            cleanup.callback(os.close, master)
+            try:
+                fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 60, 600, 0, 0))
+                process = subprocess.Popen(args, stdin=slave, stdout=slave, stderr=slave,
+                                           env=env, start_new_session=True)
+            finally:
+                os.close(slave)
+            cleanup.callback(stop_group, process)
+            output = b""
+            text = ""
+            selected = False
+            sent = False
+            while True:
+                chunk = self.read(master)
+                if chunk:
+                    output = (output + chunk)[-262144:]
+                    text = terminal_text(output)
+                    if self.provider == "gemini":
+                        if sent and "Got an error" in text:
+                            raise AccountConfigError(BAD_SIGNIN_CODE)
+                        if not selected and "Select login method" in text:
+                            os.write(master, b"\r")
+                            selected = True
+                        match = re.search(r"https://accounts\.google\.com/[^\s]+", text)
+                        if match and not sent:
+                            url = signin_url(match[0])
+                            self.update(state="waiting", url=url, manual_url=url)
+                    elif "OAuth error" in text:
+                        if sent:
+                            raise AccountConfigError(BAD_SIGNIN_CODE)
+                        raise AccountConfigError("Sign-in was not completed. Try again.")
+                    elif not sent:
+                        manual = next((url for url in re.findall(r"https://[^\s]+", text)
+                                       if "platform.claude.com/oauth/code/callback" in unquote(url)), None)
+                        if manual:
+                            self.update(manual_url=signin_url(manual))
+                # Both files can appear without any further terminal output.
+                if self.provider == "gemini":
+                    token = home / GEMINI_TOKEN
+                    if token.is_file() and token.stat().st_size:
+                        return
+                elif not sent and not self.info["url"] and link.exists():
+                    url = link.read_text().strip()
+                    if url:
+                        self.update(state="waiting", url=signin_url(url))
+                if self.code and not sent:
+                    os.write(master, self.code.encode() + b"\r")
+                    sent = True
+                    # Only diagnostics received after submission describe this code.
+                    output = b""
+                    text = ""
+                if chunk == b"" or (chunk is None and process.poll() is not None):
+                    break
+            if self.exit_status(process) or self.provider == "gemini":
+                raise AccountConfigError("Sign-in stopped before it finished. Try again.")
+        if self.machine:
+            status = subprocess.Popen([binary, "auth", "status"], env=env, stdin=subprocess.DEVNULL,
+                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
+            try:
+                result = b""
+                while True:
+                    chunk = self.read(status.stdout.fileno())
+                    if chunk == b"":
+                        break
+                    result += chunk or b""
+                if self.exit_status(status) or not json.loads(result).get("loggedIn"):
+                    raise AccountConfigError("Claude Code is still signed out.")
+            finally:
+                stop_group(status)
+        else:
+            return setup_token(text)
+
+    def run(self):
+        try:
+            binary = account_command(self.provider)
+            if not binary:
+                name = {"claude": "Claude Code", "codex": "Codex", "gemini": "Gemini (agy)"}[self.provider]
+                raise AccountConfigError(name + " is not installed on this Mac.")
+            self.remaining()
+            update = {"provider": self.provider, "label": self.label}
+            metadata = {}
+            home = None
+            target = None
+            if self.provider != "claude":
+                target = (Path(self.account["_home"]) if self.account else new_home(self.provider, self.label))
+                if not self.account:
+                    check_account_duplicates(self.provider, self.label, target.resolve(), file_accounts())
+                home = target
+                # A failed repair must leave the current auth file untouched.
+                if self.account or (target / ("auth.json" if self.provider == "codex" else GEMINI_TOKEN)).exists():
+                    home = app_accounts_dir() / "signin" / self.info["id"]
+                    home.mkdir(mode=0o700, parents=True)
+                if self.provider == "codex" and Bridge("codex").store == "envoy":
+                    for name in ("AGENTS.md", "config.toml", "rules", "skills"):
+                        source = Path.home() / ".codex" / name
+                        if source.exists() and not os.path.lexists(home / name):
+                            (home / name).symlink_to(source)
+                update["home"] = str(target)
+            try:
+                if self.provider == "codex":
+                    self.codex(binary, home)
+                else:
+                    with tempfile.TemporaryDirectory() as directory:
+                        token = self.terminal(binary, home, Path(directory))
+            finally:
+                self.stopped.set()
+            self.remaining()
+            self.update(state="verifying", url=None, manual_url=None)
+            if self.machine:
+                clear_caches()
+                self.update(state="ready", account_id="machine")
+                return
+            accounts = file_accounts()
+            same = []
+            if self.provider == "claude":
+                org = verify_claude(token, self.remaining())
+                metadata = claude_metadata(self.label, org)
+                data = token.encode()
+                update["token"] = token
+                same = [a["label"] for a in accounts if a.get("org_uuid") == org]
+                if not self.account:
+                    local = local_account()
+                    if local and local.get("org") == org and not same:
+                        same.append("This Mac")
+                self.update(organization_new=not same, expires_at=metadata["expires_at"])
+            elif self.provider == "codex":
+                path = home / "auth.json"
+                os.chmod(path, 0o600)
+                email, plan = codex_identity(path)
+                if not email:
+                    raise AccountConfigError("Could not verify the Codex account.")
+                if self.account:
+                    old, _ = codex_identity(credential_path(self.account))
+                    old = old or _account_states.get(self.account["id"], {}).get("email")
+                    if old and old.casefold() != email.casefold():
+                        raise AccountConfigError(DIFFERENT_ACCOUNT)
+                else:
+                    for other in accounts:
+                        if other["provider"] == "codex":
+                            previous, _ = codex_identity(credential_path(other))
+                            if previous and previous.casefold() == email.casefold():
+                                same.append(other["label"])
+                self.update(email=email, plan=plan)
+                if same and home == target:
+                    # Until confirmed the new login must not be usable at its final path.
+                    staged = app_accounts_dir() / "signin" / self.info["id"]
+                    staged.mkdir(mode=0o700, parents=True)
+                    os.replace(path, staged / "auth.json")
+                    home = staged
+                data = home / "auth.json"
+            else:
+                data = home / GEMINI_TOKEN
+                os.chmod(data, 0o600)
+            if same and not self.account:
+                self.update(state="duplicate", same_as=same)
+                if not self.confirmed.wait(self.remaining()):
+                    raise TimeoutError()
+            self.remaining()
+            with self.changed:
+                self.remaining()
+                if self.account:
+                    replace_credential(self.account, data, metadata, True)
+                    saved = self.account
+                else:
+                    saved = add_app_account(update, metadata, credential=data if home != target else None,
+                                            snapshot=accounts)
+                self.update(state="ready", account_id=saved["id"], label=saved["label"])
+        except InterruptedError:
+            self.update(state="cancelled")
+        except (TimeoutError, subprocess.TimeoutExpired):
+            self.update(state="failed", error="Sign-in timed out. Try again.")
+        except AccountConfigError as error:
+            self.update(state="failed", error=str(error))
+        except Exception:
+            self.update(state="failed", error="Could not finish signing in. Try again.")
+        finally:
+            self.stopped.set()
+
+
+def signin_session(identifier):
+    with _signin_lock:
+        if not isinstance(identifier, str) or identifier not in _signins:
+            raise AccountConfigError("Unknown sign-in.")
+        return _signins[identifier]
+
+
+def start_signin(update):
+    machine = update.get("purpose") == "this_mac"
+    account = None
+    if machine:
+        provider, label = "claude", "This Mac"
+    elif "account_id" in update:
+        account = find_account(file_accounts(), update["account_id"])
+        require_removable(account)
+        provider, label = account["provider"], account["label"]
+    else:
+        provider = update.get("provider")
+        if provider not in PROVIDERS:
+            raise AccountConfigError("Choose Claude, Codex or Gemini.")
+        bridge = Bridge(provider)
+        label = account_label(provider, update.get("label"), bridge.store)
+        check_new(provider, label, None, file_accounts(), bridge)
+    session = Signin(provider, label, account, machine)
+    with _signin_lock:
+        previous = list(_signins.values())[-1:]
+        _signins[session.info["id"]] = session
+        if len(_signins) > 16:
+            del _signins[next(iter(_signins))]
+    for other in previous:
+        other.cancel()
+    session.thread = threading.Thread(target=session.run, daemon=True)
+    session.thread.start()
+    return session.info.copy()
+
+
+def change_signin(action, update):
+    session = signin_session(update.get("id"))
+    if action == "cancel":
+        return session.cancel()
+    with session.changed:
+        info = session.info
+        if action == "confirm" and info["state"] == "duplicate":
+            session.confirmed.set()
+        elif action == "code" and info["state"] == "waiting" and info["manual_url"]:
+            code = update.get("code")
+            if not isinstance(code, str) or not code.strip() or not code.isprintable():
+                raise AccountConfigError("Paste the sign-in code.")
+            session.code = code.strip()
+        else:
+            raise AccountConfigError("This sign-in is no longer waiting for that step.")
+        return session.update(state="verifying")
+
+
+def shutdown_signins():
+    with _signin_lock:
+        sessions = list(_signins.values())
+    for session in sessions:
+        session.cancel()
 
 
 def valid_percent(value):
@@ -1023,7 +2157,9 @@ def fetch_gemini_snapshot(account, state, now):
             raise SignedOut()
         if now >= state["next_at"]:
             state["attempt_at"] = now
-            binary = Path(os.environ.get("CLAUDE_USAGE_AGY", str(Path.home() / ".local/bin/agy"))).expanduser()
+            binary = account_command("gemini") or os.environ.get("CLAUDE_USAGE_AGY")
+            if not binary:
+                raise FileNotFoundError()
             env = dict(os.environ, HOME=account["_home"], AGY_CLI_FORCE_FILE_TOKEN_STORAGE="1")
             process = subprocess.run(
                 [str(binary), "-p", "/usage", "--output-format", "json"],
@@ -1139,7 +2275,7 @@ def probe_usage(token):
                 raise SignedOut() from None
             raise
         finally:
-            error.close()
+            close_http_error(error)
 
 
 def official_usage(credential):
@@ -1156,7 +2292,7 @@ def official_usage(credential):
         with urllib.request.urlopen(request, timeout=20) as response:
             raw = json.load(response)
     except urllib.error.HTTPError as error:
-        error.close()
+        close_http_error(error)
         if error.code != 401:
             raise
         with _oauth_lock:
@@ -1249,7 +2385,7 @@ def fetch_registered_account(account, force=False):
             snapshot, status = state["snapshot"] or {}, state["state"]
         result = {key: account.get(key) for key in
                   ("id", "label", "email", "plan", "source", "machine_login", "expires_at", "provider",
-                   "removable", "origin")}
+                   "removable", "origin", "use_mode")}
         result["label"] = public_text(result["label"])
         if is_codex:
             result.update(email=state.get("email"), plan=state.get("plan"))
@@ -1493,8 +2629,10 @@ def openai_credit_spend(anchor, costs_day_baseline=None, force=False, ledger_acc
                 raise ValueError("invalid costs pagination")
             pages.add(page)
         spent = credit_number(math.fsum(amounts))
+    except urllib.error.HTTPError as error:
+        # Even an implicit cleanup warning can include the upstream reason.
+        close_http_error(error)
     except Exception:
-        # HTTP errors can contain request headers. Never log or serialize them.
         pass
     with _credits_lock:
         cache.update(at=time.time(), key=cache_key, spent=spent,
@@ -1561,8 +2699,10 @@ def anthropic_credit_spend(ledger_account, anchor_ts, force=False):
                 raise ValueError("invalid costs pagination")
             pages.add(page)
         spent = (credit_number(math.fsum(amounts)), covered_until)
+    except urllib.error.HTTPError as error:
+        # Even an implicit cleanup warning can include the upstream reason.
+        close_http_error(error)
     except Exception:
-        # HTTP errors can contain request headers. Never log or serialize them.
         pass
     with _credits_lock:
         _anthropic_costs_cache[ledger_account] = {
@@ -1769,8 +2909,17 @@ def manual_credit_grants(data):
 
 
 def credits_config_path():
-    return Path(os.environ.get("CREDITS_CONFIG", str(
-        Path.home() / "Dropbox/Macbook Pro/Happlen/agents/infra/fleet/api-credits/credits.json"))).expanduser()
+    override = os.environ.get("CREDITS_CONFIG")
+    if override is not None:
+        return Path(override).expanduser()
+    shared = Path.home() / "Dropbox/Macbook Pro/Happlen/agents/infra/fleet/api-credits/credits.json"
+    # Without the shared folder, this Mac keeps its own list. A missing file in
+    # an existing shared folder still means Dropbox has not delivered it yet.
+    return shared if shared.parent.is_dir() else own_credits_path()
+
+
+def own_credits_path():
+    return app_accounts_dir() / "credits.json"
 
 
 def fetch_credits():
@@ -1850,6 +2999,8 @@ def read_credits_config(path):
     except CreditConfigOffline:
         raise
     except FileNotFoundError:
+        if path == own_credits_path():
+            return {"providers": {}}
         raise CreditConfigOffline("config offline") from None
     except (OSError, UnicodeError, ValueError, TypeError, KeyError, RecursionError):
         raise CreditConfigError("config unreadable") from None
@@ -1862,7 +3013,8 @@ def write_credits_config(path, config, now):
     temp_path = None
     try:
         backup = path.with_name(path.name + ".bak-" + today)
-        if not backup.exists():
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if path.exists() and not backup.exists():
             shutil.copy2(path, backup)
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
                                          prefix=path.name + ".", suffix=".tmp", delete=False) as output:
@@ -2107,11 +3259,29 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if not self._host_is_local():
-            self._json(403, {"error": "forbidden"})
+            self._json(403, {"ok": False, "error": "forbidden"} if self.path.startswith("/api/accounts/")
+                       else {"error": "forbidden"})
             return
         path = urlparse(self.path).path
         if path == "/api/ping":
             self._json(200, {"ok": True, "version": SERVER_VERSION})
+        elif path in ("/api/accounts/setup", "/api/accounts/signin", "/api/accounts/removed"):
+            if path != "/api/accounts/removed" and not self._allow_widget_post():
+                self._json(403, {"ok": False, "error": "forbidden"})
+                return
+            try:
+                if path.endswith("/setup"):
+                    value = account_setup()
+                elif path.endswith("/removed"):
+                    value = {"removed": removed_accounts()}
+                else:
+                    identifier = parse_qs(urlparse(self.path).query).get("id", [None])[0]
+                    value = {"signin": signin_session(identifier).info.copy()}
+                self._json(200, value)
+            except AccountConfigError as error:
+                self._json(404 if path.endswith("/signin") else 400, {"ok": False, "error": str(error)})
+            except Exception:
+                self._json(400, {"ok": False, "error": "Could not read the account settings."})
         elif path == "/api/accounts":
             try:
                 self._json(200, fetch_accounts())
@@ -2138,9 +3308,6 @@ class Handler(BaseHTTPRequestHandler):
                 code = getattr(e, "code", None)
                 if code is not None:
                     detail["status"] = code
-                reason = getattr(e, "reason", None)
-                if reason is not None:
-                    detail["reason"] = str(reason)[:120]
                 self._send(502, json.dumps(detail).encode(), "application/json")
         elif path in ("/", "/index.html"):
             html = (DIR / "widget.html").read_bytes()
@@ -2158,12 +3325,13 @@ class Handler(BaseHTTPRequestHandler):
         # open: `?dry=1&dry=1` and `?dry=1&x=y` both parse to something else and
         # would have run the real logout from a URL that visibly says dry=1.
         dry = "dry" in parse_qs(parsed.query, keep_blank_values=True)
-        if parsed.path in ("/api/accounts/add", "/api/accounts/remove", "/api/credits/anchor",
+        if parsed.path.startswith("/api/accounts/") or parsed.path in ("/api/credits/anchor",
                            "/api/credits/providers", "/api/credits/providers/archive",
                            "/api/credits/providers/restore"):
             try:
                 length = int(self.headers.get("Content-Length", "0"))
-                if not 0 < length <= 4096:
+                limit = 65536 if parsed.path == "/api/accounts/sync/apply" else 4096
+                if not 0 < length <= limit:
                     raise ValueError()
                 body = self.rfile.read(length)
                 if len(body) != length:
@@ -2179,7 +3347,25 @@ class Handler(BaseHTTPRequestHandler):
                 if parsed.path == "/api/accounts/add":
                     result["account"] = add_app_account(update)
                 elif parsed.path == "/api/accounts/remove":
-                    result["moved"] = remove_app_account(update)
+                    result["archive"] = remove_app_account(update)
+                elif parsed.path == "/api/accounts/restore":
+                    restore_account(update)
+                elif parsed.path == "/api/accounts/use":
+                    use_account(update)
+                elif parsed.path == "/api/accounts/order":
+                    order_accounts(update)
+                elif parsed.path == "/api/accounts/sync/hosts":
+                    set_sync_hosts(update)
+                elif parsed.path == "/api/accounts/sync/apply":
+                    apply_sync(update)
+                elif parsed.path == "/api/accounts/signin":
+                    result["signin"] = start_signin(update)
+                elif parsed.path in ("/api/accounts/signin/code", "/api/accounts/signin/confirm",
+                                     "/api/accounts/signin/cancel"):
+                    result["signin"] = change_signin(parsed.path.rsplit("/", 1)[1], update)
+                elif parsed.path.startswith("/api/accounts/"):
+                    self._json(404, {"ok": False, "error": "Unknown account action."})
+                    return
                 elif parsed.path == "/api/credits/anchor":
                     result["provider"] = update_credit_anchor(update)
                 elif parsed.path == "/api/credits/providers":
@@ -2191,9 +3377,14 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(409, {"ok": False, "error": str(error)})
             except (CreditConfigError, AccountConfigError) as error:
                 self._json(400, {"ok": False, "error": str(error)})
+            except Exception:
+                if not parsed.path.startswith("/api/accounts/"):
+                    raise
+                self._json(400, {"ok": False, "error": "Could not update the account. Try again."})
         elif parsed.path == "/api/quit":
             self._json(200, {"ok": True})
             self.wfile.flush()
+            shutdown_signins()
             threading.Thread(target=self.server.shutdown, daemon=True).start()
         elif parsed.path == "/api/refresh":
             account_id = parse_qs(parsed.query).get("account", [None])[0]
@@ -2259,4 +3450,13 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     with ThreadingHTTPServer(("127.0.0.1", PORT), Handler) as httpd:
-        httpd.serve_forever()
+        signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=httpd.shutdown, daemon=True).start())
+        try:
+            with _app_accounts_lock:
+                try:
+                    sync_delivery.start(sync_hosts(read_app_accounts()))
+                except AccountConfigError:
+                    pass
+            httpd.serve_forever()
+        finally:
+            shutdown_signins()

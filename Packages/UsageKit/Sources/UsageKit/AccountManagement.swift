@@ -16,7 +16,7 @@ public struct AccountDraft: Sendable {
 
     public static func validLabel(_ label: String) -> Bool {
         let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 ._-")
-        return (1...24).contains(label.count) && label.unicodeScalars.allSatisfy { allowed.contains($0) }
+        return !label.trimmingCharacters(in: .whitespaces).isEmpty && (1...24).contains(label.count) && label.unicodeScalars.allSatisfy { allowed.contains($0) }
     }
 
     public func validate() -> [DraftField: String] {
@@ -145,14 +145,16 @@ public struct AccountManagementResponse: Decodable, Sendable {
     public let ok: Bool
     public let error: String?
     public let moved: String?
+    public let archive: String?
     public let provider: CreditProvider?
 
-    private enum CodingKeys: String, CodingKey { case ok, error, moved, provider }
+    private enum CodingKeys: String, CodingKey { case ok, error, moved, provider, archive }
 
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         ok = try values.decode(Bool.self, forKey: .ok)
         error = try? values.decodeIfPresent(String.self, forKey: .error)
+        archive = try values.decodeIfPresent(String.self, forKey: .archive)
         provider = try values.decodeIfPresent(CreditProvider.self, forKey: .provider)
         moved = try? values.decodeIfPresent(String.self, forKey: .moved)
     }

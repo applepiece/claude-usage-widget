@@ -5,6 +5,10 @@ import re
 import struct
 import sys
 
+CONFIG = (Path(__file__).resolve().parents[1] / "Config/Shared.xcconfig").read_text()
+VERSION = " ".join(re.search(rf"^{key}\s*=\s*(\S+)", CONFIG, re.M)[1]
+                   for key in ("MARKETING_VERSION", "CURRENT_PROJECT_VERSION"))
+
 ROUTES = (
     "settings-general", "settings-menubar", "settings-layout", "settings-accounts",
     "settings-claude-apps", "settings-claude-apps-empty", "settings-about",
@@ -12,7 +16,9 @@ ROUTES = (
     "claude-app-permissions", "add-account-claude", "add-account-codex",
     "add-account-gemini", "add-credit", "account-shortname",
     "add-api-credit", "api-credit-remove-alert", "settings-accounts-hidden",
-    "settings-accounts-selected",
+    "settings-accounts-selected", "settings-accounts-sync", "add-account",
+    "signin-waiting", "signin-code", "signin-duplicate", "signin-ready", "signin-failed",
+    "remove-account", "other-macs",
 )
 
 
@@ -22,7 +28,7 @@ def check_snapshot(directory, route, appearance):
     try:
         log = stem.with_suffix(".log").read_text()
         assert re.search(rf"^QA-READY \d+ {re.escape(route)}$", log, re.M), "missing QA-READY"
-        assert "QA-VERSION 3.8.0 383\n" in log, "build a 3.8.0 (383) app first"
+        assert f"QA-VERSION {VERSION}\n" in log, f"build {VERSION} first"
         overflow = re.search(rf"^QA-OVERFLOW {re.escape(route)} (\d+)$", log, re.M)
         assert overflow, "missing native form/list overflow metadata"
         assert int(overflow[1]) == 0, "native form content is clipped or an inner view scrolls"
@@ -38,7 +44,7 @@ def check_snapshot(directory, route, appearance):
         if route.startswith("settings-"):
             accounts = route.startswith("settings-accounts")
             assert width == 640 and height > 0, "tab must be 640 pt wide with positive height"
-            height_limit = 820 if route == "settings-accounts-hidden" else 780 if accounts else 560  # 7+4 real rows; fits a 13" Air
+            height_limit = 820 if route == "settings-accounts-hidden" else 780 if accounts else 560  # 8+4 real rows; fits a 13" Air
             assert height <= height_limit, f"tab exceeds 640 × {height_limit} pt"
             content = re.search(rf"^QA-CONTENT {re.escape(route)} ([\d.]+)$", log, re.M)
             assert content, "missing intrinsic page height"
@@ -53,7 +59,9 @@ def check_snapshot(directory, route, appearance):
             assert float(viewport[1]) <= point_height + 0.5, "viewport is clipped by the window"
             if accounts:
                 counts = re.search(rf"^QA-ACCOUNTS {re.escape(route)} ([\d ]+)$", log, re.M)
-                assert counts and list(map(int, counts[1].split())) == [7, 3, 2, 2, 4, 3, 1, 1, 1, 1], "incorrect Accounts sample counts"
+                assert counts and list(map(int, counts[1].split())) == [8, 4, 2, 2, 4, 3, 1, 1, 1, 1], "incorrect Accounts sample counts"
+        elif route == "add-account" or route.startswith("signin-") or route.startswith("add-account-"):
+            assert width == 460 and 0 < height <= 480, "sign-in sheet exceeds 460 × 480 pt"
         elif route in ("add-credit", "add-api-credit"):
             assert width == 520 and 0 < height <= 460, "API credit sheet exceeds 520 × 460 pt"
         else:

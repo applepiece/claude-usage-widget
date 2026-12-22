@@ -13,6 +13,10 @@ public struct Preferences {
         if defaults.object(forKey: "creditsDisplay") == nil {
             defaults.set(creditsDisplay.rawValue, forKey: "creditsDisplay")
         }
+        if !defaults.bool(forKey: "creditsTotalMigrated") {
+            if creditsDisplay == .providers { defaults.set(CreditsDisplay.total.rawValue, forKey: "creditsDisplay") }
+            defaults.set(true, forKey: "creditsTotalMigrated")
+        }
         guard !defaults.bool(forKey: "accountsV2Migrated") else { return }
         if let old = defaults.string(forKey: "barMode") {
             if old == "off" {
@@ -33,9 +37,9 @@ public struct Preferences {
     public var always: Bool { defaults.object(forKey: "menuBarAlways") as? Bool ?? true }
     public var creditsDisplay: CreditsDisplay {
         if defaults.object(forKey: "creditsDisplay") == nil {
-            return defaults.object(forKey: "showAPICredits") as? Bool == false ? .off : .providers
+            return defaults.object(forKey: "showAPICredits") as? Bool == false ? .off : .total
         }
-        return CreditsDisplay(rawValue: defaults.string(forKey: "creditsDisplay") ?? "") ?? .providers
+        return CreditsDisplay(rawValue: defaults.string(forKey: "creditsDisplay") ?? "") ?? .total
     }
     public var creditsWarnDays: Int {
         let days = defaults.object(forKey: "creditsWarnDays") as? Int ?? 7

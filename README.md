@@ -4,7 +4,7 @@ A native macOS menu bar app and floating desktop widget for Claude and Codex
 subscription usage. Orange shows 5-hour usage; purple shows weekly usage.
 Each bar shows percent **used** and its reset time. Version 3.1.1 is build 311.
 
-Changelog — **3.8.2 (385):** A running Claude app with an update ready shows Restart to apply, which quits it, rebuilds it from the updated Claude and reopens it; before, Rebuild stayed disabled until the app was quit by hand. **3.8.1 (384):** `CLAUDE_USAGE_ACCOUNT_ORDER=kkpk,pho,…` in `~/.config/claude-bridge/env` sets the display order of Claude accounts without changing the bridge routing order; the `anthropic-reru` credit account shows as `reru`. **3.8.0 (383):** Accounts and Layout use bordered lists with 24 pt rows, full-row selection and Add/Remove controls directly underneath. Selection turns grey in inactive windows. Accounts QA is limited to 640 pt tall, or 680 pt with hidden rows expanded. Layout bars retain drag reordering; only the outer form scrolls when needed.
+Changelog — **3.9.0 (390):** Accounts are added, repaired, removed and restored inside the app; see [Accounts](#accounts). The menu shows API credits and Claude Apps as one row each, with Add Account… under the account list and Sign In Again… on a rejected account. **3.8.2 (385):** A running Claude app with an update ready shows Restart to apply, which quits it, rebuilds it from the updated Claude and reopens it; before, Rebuild stayed disabled until the app was quit by hand. **3.8.1 (384):** `CLAUDE_USAGE_ACCOUNT_ORDER=kkpk,pho,…` in `~/.config/claude-bridge/env` sets the display order of Claude accounts without changing the bridge routing order; the `anthropic-reru` credit account shows as `reru`. **3.8.0 (383):** Accounts and Layout use bordered lists with 24 pt rows, full-row selection and Add/Remove controls directly underneath. Selection turns grey in inactive windows. Accounts QA is limited to 640 pt tall, or 680 pt with hidden rows expanded. Layout bars retain drag reordering; only the outer form scrolls when needed.
 Changelog — **3.1.1:** supports multiple API credit organizations with account-specific Claude promo spend and three QA credit rows.
 Changelog — **3.1.0:** adds API credit balances, expiry dates and low-credit warnings for Claude API and OpenAI API.
 
@@ -104,9 +104,26 @@ Settings has six tabs:
 
 All six tabs use system grouped sections sized to their content. Lists have Add/Remove controls below them; account and Layout rows use an ellipsis-circle Actions menu. Select a row before removing it; confirmations explain which Macs are affected and how to restore it.
 
-**Accounts → API credit accounts → Add** accepts Anthropic or OpenAI, a label, optional organization, balance, expiry, monthly renewal, billing URL, and an optional Admin API key. **Actions** offers **Update Balance…**, **Set Admin Key…**, **Remove Admin Key…**, and **Open Billing Console**. App-added rows archive across Macs; envoy-managed rows hide on this Mac. Expand **Hidden and archived** to restore a credit account, or **Hidden accounts** in Usage accounts to restore a hidden usage account.
+**Accounts → API credit accounts → Add** accepts Anthropic or OpenAI, a label, optional organization, balance, expiry, monthly renewal, billing URL, and an optional Admin API key. **Actions** offers **Update Balance…**, **Set Admin Key…**, **Remove Admin Key…**, and **Open Billing Console**. App-added rows archive across Macs; envoy-managed rows hide on this Mac. Expand **Hidden and archived** to restore a credit account.
 
 Admin keys stay on this Mac in `~/.secrets/api-credits/<ledger_account>-admin.key` (file mode 600, new directory mode 700). The add request never contains the key. Replacement/removal moves the previous file into `removed/`; it does not delete it. **Auto** means the local key file exists, not that the last provider request succeeded. App-added accounts keep their existing `widget:<id>` ledger identity. The existing server reads each account's own key for provider cost requests; failures keep the manual balance. Automatic readings are estimates: Anthropic uses completed UTC days, and a new OpenAI account excludes the partial day before its first midnight to avoid subtracting costs incurred before the recorded balance. Team plans do not support the Admin key option described here.
+
+### Accounts
+
+**Add Account…** (menu, or the plus button in **Settings > Accounts**) asks for a provider and a name, then opens the provider's own sign-in page in the browser you choose. The app never sees your password.
+
+| Provider | What you do | Needs |
+| --- | --- | --- |
+| Claude | Approve in the browser. If the browser is on another computer, choose **Enter a code instead**. | Claude Code |
+| Codex | Approve in the browser. | Codex CLI |
+| Gemini | Approve in the browser, then paste the code it shows. | `agy` |
+| API credit | Type the balance and expiry. | Nothing |
+
+Signing in twice with the same Claude organization or Codex email asks before adding a duplicate. **Sign In Again…** refuses a different account, so a repair cannot swap identities. **Remove…** archives the sign-in, and **Removed and hidden** restores it. **Hide Only** keeps the account working elsewhere. This Mac's own login can be switched or signed out but not removed.
+
+Accounts live in `~/Library/Application Support/ClaudeUsage/` with private file modes. If the envoy bridge env files under `~/.config/<provider>-bridge/env` already list accounts, the app edits those lists instead (with a daily backup), and each account shows **Automatic** or **Only when named**. The last automatic account cannot be removed or set to manual while others remain.
+
+**Other Macs…** is optional and off by default. List SSH host names that this Mac can reach without a password, each running the same app version. Claude and Gemini changes are then sent over SSH, and an offline Mac receives them later. Codex refresh tokens rotate, so sign in to Codex on each Mac; removing a Codex account does travel. A Mac without the shared credit folder keeps API credit accounts in its own `credits.json`.
 
 ### Usage bars and Layout
 

@@ -135,7 +135,7 @@ private struct MenuBarSettings: View {
 @MainActor
 private struct LayoutSettings: View {
     let model: AppModel
-    @AppStorage("creditsDisplay") private var creditsDisplay = CreditsDisplay.providers.rawValue
+    @AppStorage("creditsDisplay") private var creditsDisplay = CreditsDisplay.total.rawValue
     @AppStorage("creditsWarnDays") private var creditsWarnDays = 7
     @State private var selected: UsageMetric?
     @State private var removing: UsageMetric?

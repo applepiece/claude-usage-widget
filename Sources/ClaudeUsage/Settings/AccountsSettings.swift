@@ -11,9 +11,13 @@ struct AccountsSettings: View {
     @State private var hiddenUsageExpanded = false
     @State private var saving = false
     @State private var serverError: String?
-    @State private var removingAccount: UsageAccount?
+    @State private var hiding = false
     @State private var removingKey: CreditProvider?
     @State private var editingKey: CreditProvider?
+
+    private var removingAccount: UsageAccount? { model.removal }
+    private var hideOnly: Bool { hiding || removingAccount?.removable != true || removingAccount?.origin == "this_mac" }
+    private var usageRestoreCount: Int { model.hiddenAccounts.count + model.removed.count }
 
     private var hiddenCount: Int {
         model.hiddenCredits.count + model.creditSnapshot.archived.count
@@ -22,18 +26,18 @@ struct AccountsSettings: View {
     var body: some View {
         SettingsForm(clearSelection: clearSelection) {
             Section {
-                VStack(spacing: 4) {
-                    SettingsControl(title: "Primary account") {
+                HStack(spacing: 16) {
+                    SettingsControl(title: "Primary", controlWidth: 194) {
                         Picker("Primary account", selection: Binding(get: { model.primary?.id ?? "" }, set: model.makePrimary)) {
                             if model.visibleAccounts.isEmpty { Text("No accounts").tag("") }
-                            ForEach(model.visibleAccounts, id: \.id) { Text(verbatim: $0.label + " · " + $0.providerName).tag($0.id) }
+                            ForEach(model.visibleAccounts, id: \.id) { Text(verbatim: $0.label + " (" + $0.providerName + ")").tag($0.id) }
                         }.labelsHidden().disabled(model.visibleAccounts.isEmpty)
                     }
-                    SettingsControl(title: "Secondary account") {
+                    SettingsControl(title: "Secondary", controlWidth: 194) {
                         Picker("Secondary account", selection: Binding(get: { model.secondary?.id ?? "none" }, set: model.setSecondary)) {
                             Text("None").tag("none")
                             ForEach(model.visibleAccounts.filter { $0.id != model.primary?.id }, id: \.id) {
-                                Text(verbatim: $0.label + " · " + $0.providerName).tag($0.id)
+                                Text(verbatim: $0.label + " (" + $0.providerName + ")").tag($0.id)
                             }
                         }.labelsHidden().disabled(model.visibleAccounts.isEmpty)
                     }
@@ -41,6 +45,15 @@ struct AccountsSettings: View {
             } header: { Text("Menu bar shows") }
             Section("Usage accounts") {
                 SettingsList {
+                    if model.visibleAccounts.isEmpty && usageRestoreCount == 0 {
+                        SettingsListRow {
+                            HStack {
+                                Text("No accounts").foregroundStyle(.secondary)
+                                Spacer()
+                                Button("Add Account…") { model.accountSheet = .add(.claude) }
+                            }
+                        }
+                    }
                     ForEach(model.visibleAccounts, id: \.id) { account in
                         SettingsSelectableRow(isSelected: selectedAccount == account.id, select: {
                             selectedAccount = selectedAccount == account.id ? nil : account.id
@@ -50,36 +63,59 @@ struct AccountsSettings: View {
                                 usageRow(account)
                             }
                         }
+                        .draggable(account.id)
+                        .dropDestination(for: String.self) { ids, _ in
+                            guard let id = ids.first else { return false }
+                            return move(id, to: account.id)
+                        }
                     }
-                    if !model.hiddenAccounts.isEmpty {
-                        SettingsListDisclosure(title: "Hidden accounts (\(model.hiddenAccounts.count))",
+                    if usageRestoreCount > 0 {
+                        SettingsListDisclosure(title: "Removed and hidden (\(usageRestoreCount))",
                                                isExpanded: $hiddenUsageExpanded,
                                                separator: !model.visibleAccounts.isEmpty) {
                             ForEach(model.hiddenAccounts, id: \.id) { account in
-                                SettingsListRow(separator: true) {
-                                    HStack {
-                                        Text(verbatim: account.label)
-                                        Spacer()
-                                        Button("Restore") { model.setHidden(false, accountID: account.id) }
-                                    }
+                                restoreRow(account.label, provider: account.providerName) {
+                                    model.setHidden(false, accountID: account.id)
+                                }
+                            }
+                            ForEach(model.removed, id: \.archive) { removed in
+                                restoreRow(removed.label, provider: removed.provider.rawValue.capitalized,
+                                           removedAt: removed.removedAt.flatMap(parseISO)) {
+                                    save(.restoreAccount(removed.archive))
                                 }
                             }
                         }
                     }
                 } buttons: {
-                    SettingsListButtons(add: {
-                        Menu("Add", systemImage: "plus") {
-                            Button("Claude…") { model.accountSheet = .claude }
-                            Button("Codex…") { model.accountSheet = .codex }
-                            Button("Gemini…") { model.accountSheet = .gemini }
+                    HStack {
+                        SettingsListButtons(add: {
+                            Menu("Add", systemImage: "plus") {
+                                Button("Claude…") { model.accountSheet = .add(.claude) }
+                                Button("Codex…") { model.accountSheet = .add(.codex) }
+                                Button("Gemini…") { model.accountSheet = .add(.gemini) }
+                                if model.hosts.isEmpty {
+                                    Divider()
+                                    Button("Other Macs…") { model.accountSheet = .hosts }
+                                }
+                            }
+                        }, canRemove: model.visibleAccounts.contains { $0.id == selectedAccount }, remove: {
+                            hiding = false
+                            model.removal = model.visibleAccounts.first { $0.id == selectedAccount }
+                        })
+                        if !model.hosts.isEmpty {
+                            Text(model.hosts.count == 1 ? String(localized: "Also updates 1 Mac")
+                                 : String(localized: "Also updates \(model.hosts.count) Macs"))
+                                .foregroundStyle(.secondary).fixedSize()
+                            Button("Change…") { model.accountSheet = .hosts }
                         }
-                    }, canRemove: model.visibleAccounts.contains { $0.id == selectedAccount }, remove: {
-                        removingAccount = model.visibleAccounts.first { $0.id == selectedAccount }
-                    })
+                    }
                 }
             }
             Section("API credit accounts") {
                 SettingsList {
+                    if model.credits.isEmpty && hiddenCount == 0 {
+                        SettingsListRow { Text("No accounts").foregroundStyle(.secondary) }
+                    }
                     ForEach(model.credits) { provider in
                         SettingsSelectableRow(isSelected: selectedCredit == provider.id, select: {
                             selectedCredit = selectedCredit == provider.id ? nil : provider.id
@@ -116,9 +152,15 @@ struct AccountsSettings: View {
                     }
                 }
             } header: { Text("This Mac's Claude Code login") }
-            if let serverError { Section { SettingsError(message: serverError) } }
+            if let error = model.setupError {
+                Section {
+                    SettingsError(message: error)
+                    Button("Try Again") { Task { await model.loadAccountDetails() } }
+                }
+            }
         }
         .disabled(saving)
+        .task { await model.loadAccountDetails() }
         .onAppear {
             hiddenExpanded = model.qaShowHiddenAccounts
             hiddenUsageExpanded = model.qaShowHiddenAccounts
@@ -131,20 +173,28 @@ struct AccountsSettings: View {
             if let selectedCredit, !ids.contains(selectedCredit) { self.selectedCredit = nil }
         }
         .sheet(item: Binding(get: { model.accountSheet }, set: { model.accountSheet = $0 })) { kind in
-            AccountManagementSheet(kind: kind, model: model)
+            switch kind {
+            case .hosts: OtherMacsSheet(model: model)
+            case .credit: AccountManagementSheet(kind: .credit, model: model)
+            default: SignInSheet(kind: kind, model: model)
+            }
         }
         .sheet(item: $editingKey) { provider in AdminKeySheet(provider: provider, model: model) }
-        .alert(removingAccount?.removable == true ? String(localized: "Remove Account?") : String(localized: "Hide Account?"),
-               isPresented: Binding(get: { removingAccount != nil }, set: { if !$0 { removingAccount = nil } })) {
-            Button("Cancel", role: .cancel) { removingAccount = nil }
-            Button(removingAccount?.removable == true ? String(localized: "Remove") : String(localized: "Hide"), role: .destructive) {
-                if let account = removingAccount {
-                    if account.removable { save(.removeAccount(account.id)) }
-                    else { model.setHidden(true, accountID: account.id) }
-                }
-                removingAccount = nil
+        .alert("Could not save this change. Please try again.",
+               isPresented: Binding(get: { serverError != nil }, set: { if !$0 { serverError = nil } }),
+               presenting: serverError) { _ in
+            Button("OK", role: .cancel) {}
+        } message: { error in Text(verbatim: error) }
+        .alert(removalTitle, isPresented: Binding(get: { removingAccount != nil }, set: { if !$0 { model.removal = nil } }),
+               presenting: removingAccount) { account in
+            Button("Cancel", role: .cancel) {}
+            if hideOnly {
+                Button("Hide") { model.setHidden(true, accountID: account.id) }
+            } else {
+                Button("Hide Only") { model.setHidden(true, accountID: account.id) }
+                Button("Remove", role: .destructive) { save(.removeAccount(account.id)) }
             }
-        } message: { Text(verbatim: accountRemovalMessage) }
+        } message: { account in Text(verbatim: accountRemovalMessage(account)) }
         .alert(model.removingCredit?.removable == true ? String(localized: "Archive API Credit Account?") : String(localized: "Hide API Credit Account?"),
                isPresented: Binding(get: { model.removingCredit != nil }, set: { if !$0 { model.removingCredit = nil } })) {
             Button("Cancel", role: .cancel) { model.removingCredit = nil }
@@ -158,7 +208,7 @@ struct AccountsSettings: View {
         } message: {
             if let provider = model.removingCredit {
                 Text(provider.removable == true
-                     ? String(localized: "\(provider.label) will be archived on all Macs. You can restore it from Hidden and Archived.")
+                     ? String(localized: "\(provider.label) will be archived, also on other Macs that share this list. You can restore it from Hidden and Archived.")
                      : String(localized: "\(provider.label) is managed by envoy and will only be hidden on this Mac. You can restore it from Hidden and Archived."))
             }
         }
@@ -180,19 +230,60 @@ struct AccountsSettings: View {
         selectedCredit = nil
     }
 
+    private func restoreRow(_ label: String, provider: String, removedAt: Date? = nil, action: @escaping () -> Void) -> some View {
+        SettingsListRow(separator: true) {
+            HStack {
+                Text(verbatim: label)
+                Text(verbatim: provider).foregroundStyle(.secondary)
+                Spacer()
+                if let removedAt {
+                    Text(removedAt, format: .dateTime.year().month().day().hour().minute()).foregroundStyle(.secondary)
+                }
+                Button("Restore", action: action).buttonStyle(.borderless)
+            }
+        }
+    }
+
+    @discardableResult
+    private func move(_ source: String, to target: String?) -> Bool {
+        guard !saving, let target, let ids = model.accountOrder.moving(source, to: target) else { return false }
+        save(.order(ids))
+        return true
+    }
+
     private func usageRow(_ account: UsageAccount) -> some View {
-        HStack(spacing: 8) {
-            Text(verbatim: account.label).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-            Text(verbatim: account.providerName).settingsSecondaryColumn().frame(width: 70, alignment: .leading)
-            if let attention = SettingsAttention(account.state) {
-                Text(verbatim: attention.title).settingsRowForeground(attention == .error ? .red : .secondary)
-                    .lineLimit(1)
+        let up = model.accountOrder.neighbor(of: account.id, offset: -1)
+        let down = model.accountOrder.neighbor(of: account.id, offset: 1)
+        return HStack(spacing: 8) {
+            Text(verbatim: account.label).lineLimit(1).truncationMode(.middle)
+                .frame(maxWidth: .infinity, alignment: .leading).help(account.label)
+            Text(verbatim: account.providerName).settingsSecondaryColumn().frame(width: 65, alignment: .leading)
+            Group {
+                if SettingsAttention(account.state) != nil {
+                    Button("Sign In…") { model.signInAgain(account) }
+                        .buttonStyle(.plain).settingsRowForeground(.accentColor)
+                        .accessibilityLabel(Text("Sign in to \(account.providerName), \(account.label)"))
+                } else { Color.clear.allowsHitTesting(false) }
+            }.frame(width: 104, alignment: .trailing)
+            if model.accounts.contains(where: { $0.useMode != nil }) ||
+                model.setup?.providers.values.contains(where: { $0.store == .envoy }) == true {
+                Group {
+                    if let mode = account.useMode {
+                        UseModePicker(mode: mode, secondary: true) { save(.use(account.id, $0)) }
+                    } else { Color.clear.allowsHitTesting(false) }
+                }.frame(width: 156, alignment: .trailing)
             }
             SettingsActions {
                 Button("Short Name…") { model.shortNameAccountID = account.id }
                 Button("Open Usage Page") { if !model.isQA { NSWorkspace.shared.open(usageURL(account)) } }
-                Button(account.removable ? String(localized: "Remove…") : String(localized: "Hide…"), role: .destructive) {
-                    removingAccount = account
+                Button("Sign In Again…") { model.signInAgain(account) }
+                Divider()
+                Button("Move Up") { move(account.id, to: up) }.disabled(up == nil)
+                Button("Move Down") { move(account.id, to: down) }.disabled(down == nil)
+                Divider()
+                Button("Hide") { hiding = true; model.removal = account }
+                if account.removable && account.origin != "this_mac" {
+                    Button("Remove…", role: .destructive) { hiding = false; model.removal = account }
                 }
             }
         }.font(.body)
@@ -206,14 +297,14 @@ struct AccountsSettings: View {
             Text(verbatim: provider.label).lineLimit(1).truncationMode(.middle)
                 .frame(maxWidth: .infinity, alignment: .leading).help(provider.label)
             Text(provider.providerType == "openai" ? "OpenAI" : "Anthropic").settingsSecondaryColumn()
-                .frame(width: 67, alignment: .leading)
+                .frame(width: 76, alignment: .leading)
             Text(verbatim: provider.hasBalance ? CreditSettingsFormatting.balance(provider.remaining, estimated: provider.estimated == true || provider.spendSource == .ledgerPartial) : String(localized: "Error"))
                 .monospacedDigit().settingsRowForeground(provider.hasBalance ? .primary : .red)
                 .frame(width: 84, alignment: .trailing)
             Text(verbatim: CreditSettingsFormatting.expiry(provider) ?? "—")
-                .settingsSecondaryColumn().lineLimit(1).frame(width: 118, alignment: .trailing)
+                .settingsSecondaryColumn().lineLimit(1).frame(width: 124, alignment: .trailing)
             Text(model.hasAdminKey(for: provider) ? String(localized: "Auto") : "")
-                .lineLimit(1).frame(width: 44)
+                .lineLimit(1).frame(width: 68)
             SettingsActions {
                 Button("Update Balance…") { model.updateBalance(provider) }
                 Button("Set Admin Key…") { editingKey = provider }.disabled(provider.ledgerAccount == nil)
@@ -256,16 +347,27 @@ struct AccountsSettings: View {
         }
     }
 
-    private var accountRemovalMessage: String {
-        guard let account = removingAccount else { return "" }
-        if !account.removable {
-            return account.origin == "this_mac"
-                ? String(localized: "\(account.label) will only be hidden on this Mac; the Claude Code login stays signed in. You can restore it from Hidden accounts.")
-                : String(localized: "\(account.label) is managed by envoy and will only be hidden on this Mac. You can restore it from Hidden accounts.")
+    private var removalTitle: String {
+        guard let label = removingAccount?.label else { return "" }
+        return hideOnly ? String(localized: "Hide “\(label)”?") : String(localized: "Remove “\(label)”?")
+    }
+
+    private func accountRemovalMessage(_ account: UsageAccount) -> String {
+        var lines = [account.providerName]
+        if hideOnly {
+            lines.append(account.origin == "this_mac" && account.provider == .claude
+                ? String(localized: "Claude Code stays signed in. This account is hidden only on this Mac.")
+                : String(localized: "This account is hidden only on this Mac."))
+        } else {
+            lines.append(account.provider == .claude
+                ? String(localized: "Usage tracking stops. Your sign-in is saved for restore.")
+                : String(localized: "Usage tracking stops. Your sign-in folder stays on this Mac."))
+            if account.origin == "envoy" { lines.append(String(localized: "Envoy stops using it too.")) }
+            if model.hosts.count == 1 { lines.append(String(localized: "This also applies on 1 other Mac.")) }
+            if model.hosts.count > 1 { lines.append(String(localized: "This also applies on \(model.hosts.count) other Macs.")) }
         }
-        return account.provider == .claude
-            ? String(localized: "\(account.label) will be removed on this Mac and its token moved to removed/. Add it again to restore it.")
-            : String(localized: "\(account.label) will be removed on this Mac; its sign-in folder stays. Add that folder again to restore it.")
+        lines.append(String(localized: "You can restore it from Removed and hidden."))
+        return lines.joined(separator: "\n")
     }
 
     private func usageURL(_ account: UsageAccount) -> URL {
@@ -276,7 +378,7 @@ struct AccountsSettings: View {
         }
     }
 
-    private func save(_ request: UsageClient.ManagementRequest) {
+    private func save(_ request: ManagementRequest) {
         saving = true; serverError = nil
         Task { serverError = await model.save(request); saving = false }
     }

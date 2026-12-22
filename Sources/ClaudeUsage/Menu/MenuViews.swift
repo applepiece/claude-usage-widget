@@ -31,6 +31,15 @@ extension UsageMetric {
 enum MenuMetrics {
     static let leading: CGFloat = 30
     static let trailing: CGFloat = 24
+
+    static var locale: Locale {
+        let current = Locale.current
+        guard let name = Bundle.main.preferredLocalizations.first else { return current }
+        let language = Locale.Language(identifier: name)
+        guard language.languageCode != current.language.languageCode else { return current }
+        return Locale(components: .init(languageCode: language.languageCode, script: language.script,
+                                        languageRegion: language.region ?? current.region))
+    }
 }
 
 @MainActor
@@ -178,7 +187,8 @@ final class UsageLimitRowView: NSView {
     init(limit: LimitInfo, now: Date, first: Bool, last: Bool) {
         self.limit = limit
         bottomPadding = last ? 8 : 10
-        let name = MenuFormatting.limitName(limit)
+        let locale = MenuMetrics.locale
+        let name = MenuFormatting.limitName(limit, locale: locale)
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byTruncatingTail
         nameText = NSAttributedString(string: name, attributes: [
@@ -186,7 +196,7 @@ final class UsageLimitRowView: NSView {
         ])
         let percent = limit.value.map { String(localized: "\(Int($0.rounded()))%") } ?? String(localized: "–")
         let reset = limit.resetsAt.flatMap(parseISO)
-        let shortReset = MenuFormatting.shortResetText(value: limit.value, reset: reset, now: now)
+        let shortReset = MenuFormatting.shortResetText(value: limit.value, reset: reset, now: now, weekdayLocale: locale)
         let text = NSMutableAttributedString(string: shortReset, attributes: [
             .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular),
             .foregroundColor: NSColor.secondaryLabelColor,
@@ -227,7 +237,7 @@ final class UsageLimitRowView: NSView {
         setAccessibilityLabel(name)
         setAccessibilityValue(limit.value.map { String(localized: "\(Int($0.rounded())) percent") }
                               ?? String(localized: "Not reported for this plan"))
-        let help = MenuFormatting.resetHelp(value: limit.value, reset: reset, now: now)
+        let help = MenuFormatting.resetHelp(value: limit.value, reset: reset, now: now, weekdayLocale: locale)
         setAccessibilityHelp(help + (limit.status == "rejected" ? String(localized: " · Limit reached") : ""))
         setAccessibilityChildren([])
     }
@@ -269,7 +279,8 @@ enum AccountMenuTitle {
         }
         paragraph.defaultTabInterval = 0
         paragraph.baseWritingDirection = .leftToRight
-        let titles = slots.map { fittedLabel($0.shortTitle, width: 48, font: captionFont) }
+        let locale = MenuMetrics.locale
+        let titles = slots.map { fittedLabel($0.shortTitle(locale: locale), width: 48, font: captionFont) }
         return NSAttributedString(string: "\t" + titles.joined(separator: "\t"), attributes: [
             .font: captionFont, .foregroundColor: NSColor.tertiaryLabelColor, .paragraphStyle: paragraph,
         ])
@@ -287,7 +298,8 @@ enum AccountMenuTitle {
         paragraph.baseWritingDirection = .leftToRight
         let text = NSMutableAttributedString(attributedString: attachment(providerGlyph(account.provider), y: -2))
         // Reserve room for a three-digit meter plus separation before the first tab.
-        let labelWidth = CGFloat(stops[0]) - 48 - 16 - 8
+        let labelWidth = failed.map { weeklyTab - ($0 as NSString).size(withAttributes: [.font: numberFont]).width - 28 }
+            ?? (CGFloat(stops[0]) - 48 - 16 - 8)
         text.append(NSAttributedString(string: " " + fittedLabel(account.label, width: labelWidth), attributes: [
             .font: font, .foregroundColor: account.state == .stale ? NSColor.secondaryLabelColor : NSColor.labelColor,
         ]))
@@ -545,7 +557,7 @@ enum CreditMenuTitle {
             text.append(NSAttributedString(string: " "))
         }
         text.append(NSAttributedString(string: title, attributes: [
-            .font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.systemOrange,
+            .font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.labelColor,
         ]))
         return text
     }

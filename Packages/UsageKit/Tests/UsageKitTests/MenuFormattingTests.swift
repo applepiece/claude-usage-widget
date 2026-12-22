@@ -192,7 +192,7 @@ struct MenuFormattingTests {
         #expect(MenuFormatting.failedRowText(.ok) == nil)
         #expect(MenuFormatting.failedRowText(.stale) == nil)
         account.state = .tokenRejected
-        #expect(MenuFormatting.failedRowText(account.state) == "⚠︎ expired")
+        #expect(MenuFormatting.failedRowText(account.state) == "Sign In Again…")
         #expect(MenuFormatting.accountTooltip(account, now: now) == "pho · Claude Max · Sign-in expired · Renew in Settings")
         account.state = .error
         #expect(MenuFormatting.failedRowText(account.state) == "⚠︎ error")
@@ -205,7 +205,7 @@ struct MenuFormattingTests {
             let account = UsageAccount(id: "pho", label: "pho", state: .tokenRejected, provider: provider)
             let status = provider == .gemini ? "Signed out" : "Sign-in expired"
             #expect(MenuFormatting.rejectedAccountText(provider) == status)
-            #expect(MenuFormatting.failedRowText(account.state, provider: provider) == (provider == .gemini ? "⚠︎ signed out" : "⚠︎ expired"))
+            #expect(MenuFormatting.failedRowText(account.state, provider: provider) == "Sign In Again…")
             #expect(MenuFormatting.accountSubtitle(account, now: now) == status)
             #expect(MenuFormatting.accountTooltip(account, now: now) == "pho · \(account.providerName) · \(status) · Renew in Settings")
             #expect(MenuFormatting.failedRowText(.error, provider: provider) == "⚠︎ error")

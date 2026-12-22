@@ -20,24 +20,29 @@ public enum MenuFormatting {
         }
     }
 
-    public static func limitName(_ limit: LimitInfo) -> String {
+    public static func limitName(_ limit: LimitInfo, locale: Locale = .current,
+                                 bundle: LocalizedStringResource.BundleDescription = .main) -> String {
+        let name: String.LocalizationValue
         switch limit.kind {
-        case "session": return String(localized: "Session")
-        case "weekly_all": return String(localized: "Weekly")
+        case "session": name = "Session"
+        case "weekly_all": name = "Weekly"
         case "weekly_scoped":
-            if let name = limit.scope?.model?.displayName, !name.isEmpty {
-                return String(localized: "Weekly \(name)")
+            if let model = limit.scope?.model?.displayName, !model.isEmpty {
+                name = "Weekly \(model)"
+            } else {
+                name = "Weekly scoped"
             }
-            return String(localized: "Weekly scoped")
+        case "extra_usage": name = "Extra Usage"
         case .some(let kind) where !kind.isEmpty:
             return kind.replacingOccurrences(of: "_", with: " ").capitalized
-        default: return String(localized: "Usage limit")
+        default: name = "Usage limit"
         }
+        return String(localized: LocalizedStringResource(name, locale: locale, bundle: bundle))
     }
 
     public static func resetCaption(value: Double?, reset: Date?, now: Date,
                                     calendar: Calendar = .current, locale: Locale = .current,
-                                    timeZone: TimeZone = .current) -> String {
+                                    timeZone: TimeZone = .current, weekdayLocale: Locale? = nil) -> String {
         guard let value else { return String(localized: "Not reported for this plan") }
         guard let reset else {
             return value == 0 ? String(localized: "Not started") : String(localized: "Reset time unavailable")
@@ -45,13 +50,13 @@ public enum MenuFormatting {
         let remaining = max(0, reset.timeIntervalSince(now))
         if remaining < 60 { return String(localized: "Resets in under a minute") }
         let text = shortResetText(value: value, reset: reset, now: now,
-                                  calendar: calendar, locale: locale, timeZone: timeZone)
+                                  calendar: calendar, locale: locale, timeZone: timeZone, weekdayLocale: weekdayLocale)
         return remaining < 86400 ? String(localized: "Resets in \(text)") : String(localized: "Resets \(text)")
     }
 
     public static func shortResetText(value: Double?, reset: Date?, now: Date,
                                       calendar: Calendar = .current, locale: Locale = .current,
-                                      timeZone: TimeZone = .current) -> String {
+                                      timeZone: TimeZone = .current, weekdayLocale: Locale? = nil) -> String {
         guard value != nil, let reset else { return "" }
         let remaining = max(0, reset.timeIntervalSince(now))
         if remaining < 60 { return "<1m" }
@@ -69,18 +74,19 @@ public enum MenuFormatting {
             return formatter.string(from: floor(remaining / 60) * 60) ?? ""
         }
         let formatter = DateFormatter()
-        formatter.locale = english
+        let localizedWeekdays = weekdayLocale.flatMap { $0.language.languageCode == "en" ? nil : $0 }
+        let weekday = localizedWeekdays == nil ? "EEE" : "EEEEEE"
+        formatter.locale = localizedWeekdays ?? english
         formatter.calendar = calendar
         formatter.timeZone = timeZone
-        formatter.setLocalizedDateFormatFromTemplate("EEEjmm")
-        // Keep English weekday names while respecting the caller's hour cycle,
-        // including a user's override of their region's usual clock format.
+        formatter.setLocalizedDateFormatFromTemplate(weekday + "jmm")
+        // Respect the caller's clock override even when the weekday uses the app's language.
         let preferred = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: locale) ?? ""
         let generated = formatter.dateFormat ?? ""
         if preferred.contains("H") && generated.contains("h") {
-            formatter.setLocalizedDateFormatFromTemplate("EEEHHmm")
+            formatter.setLocalizedDateFormatFromTemplate(weekday + "HHmm")
         } else if preferred.contains("h") && generated.contains("H") {
-            formatter.setLocalizedDateFormatFromTemplate("EEEhmm")
+            formatter.setLocalizedDateFormatFromTemplate(weekday + "hmm")
         }
         return formatter.string(from: reset)
     }
@@ -88,15 +94,15 @@ public enum MenuFormatting {
     /// Spoken help keeps the meaning that is omitted from the compact visual row.
     public static func resetHelp(value: Double?, reset: Date?, now: Date,
                                  calendar: Calendar = .current, locale: Locale = .current,
-                                 timeZone: TimeZone = .current) -> String {
+                                 timeZone: TimeZone = .current, weekdayLocale: Locale? = nil) -> String {
         guard value != nil, let reset else {
             return resetCaption(value: value, reset: reset, now: now,
-                                calendar: calendar, locale: locale, timeZone: timeZone)
+                                calendar: calendar, locale: locale, timeZone: timeZone, weekdayLocale: weekdayLocale)
         }
         let minutes = Int(max(0, reset.timeIntervalSince(now)) / 60)
         guard (1..<1440).contains(minutes) else {
             return resetCaption(value: value, reset: reset, now: now,
-                                calendar: calendar, locale: locale, timeZone: timeZone)
+                                calendar: calendar, locale: locale, timeZone: timeZone, weekdayLocale: weekdayLocale)
         }
         let hours = minutes / 60
         let remainder = minutes % 60
@@ -115,7 +121,7 @@ public enum MenuFormatting {
     public static func failedRowText(_ state: AccountState, provider: Provider = .claude) -> String? {
         switch state {
         case .tokenRejected:
-            return provider == .gemini ? String(localized: "⚠︎ signed out") : String(localized: "⚠︎ expired")
+            return String(localized: "Sign In Again…")
         case .error: return String(localized: "⚠︎ error")
         case .ok, .stale: return nil
         }
@@ -124,7 +130,7 @@ public enum MenuFormatting {
     @MainActor
     public static func accountTooltip(_ account: UsageAccount, now: Date, slots: [UsageMetric] = UsageMetric.defaultSlots,
                                        calendar: Calendar = .current, locale: Locale = .current,
-                                       timeZone: TimeZone = .current) -> String {
+                                       timeZone: TimeZone = .current, weekdayLocale: Locale? = nil) -> String {
         let identity = [account.providerName, planTitle(account.plan)].compactMap { $0 }.joined(separator: " ")
         var parts = [account.label, identity]
         if account.failed {
@@ -142,7 +148,7 @@ public enum MenuFormatting {
                 let value = data.percent
                 let reset = data.resetsAt
                 let text = shortResetText(value: value, reset: reset, now: now,
-                                          calendar: calendar, locale: locale, timeZone: timeZone)
+                                          calendar: calendar, locale: locale, timeZone: timeZone, weekdayLocale: weekdayLocale)
                 var detail = String(localized: "\(name) \(Int(value.rounded()))%")
                 if let reset, !text.isEmpty {
                     detail += reset.timeIntervalSince(now) < 86400

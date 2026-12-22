@@ -675,9 +675,9 @@ struct CreditTests {
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let preferences = Preferences(defaults)
-        #expect(preferences.creditsDisplay == .providers && preferences.showAPICredits)
+        #expect(preferences.creditsDisplay == .total && preferences.showAPICredits)
         defaults.set(true, forKey: "showAPICredits")
-        #expect(preferences.creditsDisplay == .providers)
+        #expect(preferences.creditsDisplay == .total)
         defaults.set(false, forKey: "showAPICredits")
         #expect(preferences.creditsDisplay == .off)
         defaults.set(true, forKey: "accountsV2Migrated")
@@ -690,9 +690,9 @@ struct CreditTests {
             #expect(preferences.showAPICredits == (mode != .off))
         }
         defaults.set("invalid", forKey: "creditsDisplay")
-        #expect(preferences.creditsDisplay == .providers)
+        #expect(preferences.creditsDisplay == .total)
         defaults.set(42, forKey: "creditsDisplay")
-        #expect(preferences.creditsDisplay == .providers)
+        #expect(preferences.creditsDisplay == .total)
     }
 
     @Test @MainActor func warningPreferenceDefaultsAndRejectsUnsupportedDays() throws {

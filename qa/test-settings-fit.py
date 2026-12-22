@@ -14,8 +14,8 @@ spec.loader.exec_module(fit)
 
 
 class FitCheckerTests(unittest.TestCase):
-    def check(self, route, width, height, *, overflow=0, version='3.8.0 383', content=None, cap=900,
-              viewport=None, counts='7 3 2 2 4 3 1 1 1 1', ready=True):
+    def check(self, route, width, height, *, overflow=0, version=fit.VERSION, content=None, cap=900,
+              viewport=None, counts='8 4 2 2 4 3 1 1 1 1', ready=True):
         directory = Path(tempfile.mkdtemp(prefix='settings-fit-checker-', dir=ROOT / '.build'))
         stem = directory / (route + '-light')
         log = f'QA-VERSION {version}\nQA-SIZE {route} {width} {height} 2\n'
@@ -49,6 +49,24 @@ class FitCheckerTests(unittest.TestCase):
             with self.subTest(route=route):
                 self.assertTrue(self.check(route, 520, 460))
         self.assertTrue(self.check('api-credit-remove-alert', 600, 480))
+
+    def test_sign_in_and_sync_routes(self):
+        for route in ("add-account", "signin-waiting", "signin-code", "signin-duplicate",
+                      "signin-ready", "signin-failed"):
+            with self.subTest(route=route):
+                self.assertIn(route, fit.ROUTES)
+                self.assertTrue(self.check(route, 460, 480))
+                self.assertFalse(self.check(route, 461, 480))
+                self.assertFalse(self.check(route, 460, 481))
+        for route in ("other-macs", "remove-account"):
+            self.assertIn(route, fit.ROUTES)
+            self.assertTrue(self.check(route, 480, 400))
+            self.assertFalse(self.check(route, 480, 400, overflow=1))
+        self.assertIn("settings-accounts-sync", fit.ROUTES)
+        self.assertTrue(self.check("settings-accounts-sync", 640, 780))
+        self.assertFalse(self.check("settings-accounts-sync", 640, 781))
+        self.assertFalse(self.check("settings-accounts", 640, 780, counts="7 3 2 2 4 3 1 1 1 1"))
+        self.assertFalse(self.check("settings-accounts", 640, 780, version="3.8.0 383"))
 
     def test_clipped_form_fails_even_when_window_fits(self):
         self.assertFalse(self.check('settings-accounts', 640, 560, overflow=1))

@@ -42,12 +42,42 @@ final class AppModel {
     @ObservationIgnored let isQA: Bool
     @ObservationIgnored var widgetAction: (Bool) -> Void = { _ in }
     @ObservationIgnored var refreshAction: () -> Void = {}
-    @ObservationIgnored var signInAction: () -> Void = {}
-    @ObservationIgnored var managementAction: (UsageClient.ManagementRequest) async -> UsageClient.ManagementResult = { _ in
+    @ObservationIgnored var accountChanged: () -> Void = {}
+    @ObservationIgnored let accountClient = UsageClient(session: URLSession(configuration: .ephemeral))
+    @ObservationIgnored var managementAction: (ManagementRequest) async -> UsageClient.ManagementResult = { _ in
         .failure(String(localized: "Could not reach the local usage server. Please try again."))
     }
     @ObservationIgnored var shortNameWindowAction: (NSWindow) -> Void = { _ in }
     @ObservationIgnored var signOutAction: () -> Void = {}
+
+    var setup: AccountSetup?
+    var removed: [RemovedAccount] = []
+    var setupError: String?
+    var removal: UsageAccount?
+    var hosts: [SyncHost] { setup?.sync.hosts ?? [] }
+    var accountOrder: AccountOrder { AccountOrder(accounts, hidden: preferences.hiddenAccountIDs) }
+    private var loadRevision = 0
+
+    func loadAccountDetails() async {
+        guard !isQA else { return }
+        loadRevision += 1
+        let revision = loadRevision
+        do {
+            let fresh = try await accountClient.setup()
+            guard revision == loadRevision else { return }
+            setup = fresh
+            let archives = try await accountClient.removed()
+            guard revision == loadRevision else { return }
+            removed = archives
+            setupError = nil
+        } catch {
+            if revision == loadRevision && !Task.isCancelled { setupError = error.localizedDescription }
+        }
+    }
+
+    func signInAgain(_ account: UsageAccount) {
+        accountSheet = account.origin == "this_mac" && account.provider == .claude ? .thisMac : .repair(account)
+    }
 
     init(preferences: Preferences, isQA: Bool) {
         self.adminKeys = isQA ? nil : AdminKeyStore(directory: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".secrets/api-credits"))
@@ -126,20 +156,23 @@ final class AppModel {
         preferencesRevision += 1
     }
 
-    func save(_ change: UsageClient.ManagementRequest) async -> String? {
-        guard !isQA else { return nil }
-        let error: String?
-        switch await managementAction(change) {
-        case .success: error = nil
-        case let .failure(message): error = message
-        }
-        if error == nil, case let .removeAccount(id) = change {
+    func save(_ change: ManagementRequest) async -> String? {
+        if !isQA, case let .failure(message) = await managementAction(change) { return message }
+        switch change {
+        case let .use(id, mode):
+            if let index = accounts.firstIndex(where: { $0.id == id }) { accounts[index].useMode = mode }
+        case let .order(ids):
+            let positions = Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($1, $0) })
+            accounts.sort { positions[$0.id, default: .max] < positions[$1.id, default: .max] }
+        case let .removeAccount(id):
             preferences.removeAccount(id)
             accounts.removeAll { $0.id == id }
             if shortNameAccountID == id { shortNameAccountID = nil }
             preferencesRevision += 1
+        default: break
         }
-        return error
+        await loadAccountDetails()
+        return nil
     }
 
     func createCredit(_ draft: CreditProviderDraft) async -> UsageClient.ManagementResult {
@@ -179,6 +212,6 @@ final class AppModel {
 
     func setWidgetVisible(_ visible: Bool) { widgetAction(visible) }
     func refreshNow() { refreshAction() }
-    func signIn() { signInAction() }
+    func signIn() { accountSheet = .thisMac }
     func signOut() { signOutAction() }
 }

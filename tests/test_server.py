@@ -32,7 +32,7 @@ HEADERS = {
 }
 PUBLIC_KEYS = {"id", "label", "email", "plan", "source", "machine_login",
                "five_hour", "seven_day", "limits", "state", "fetched_at", "expires_at",
-               "provider", "as_of", "quota_source", "removable", "origin"}
+               "provider", "as_of", "quota_source", "removable", "origin", "use_mode"}
 EMPTY_CHECKER = {"last_run": None, "age_hours": None, "stale": True, "results": {}}
 GEMINI_USAGE = json.loads('''{"conversation_id":"","status":"SUCCESS","response":"Gemini Models\\tWeekly Limit Remaining\\t99%\\t2026-12-01T10:15:06Z\\n...","duration_seconds":0,"num_turns":0,"usage":{"input_tokens":0,"output_tokens":0,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":0},"command":{"name":"usage","data":{"description":"...","groups":[{"name":"Gemini Models","description":"Models within this group: Gemini 4 Neon, ...","buckets":[{"id":"gemini-weekly","name":"Weekly Limit Remaining","description":"...","window":"weekly","remaining_fraction":0.989983320236206,"reset_time":"2026-12-01T10:15:06Z"},{"id":"gemini-5h","name":"Five Hour Limit Remaining","description":"...","window":"5h","remaining_fraction":0.9899333119392395,"reset_time":"2026-11-24T15:15:06Z"}]},{"name":"Claude and GPT models","description":"Models within this group: Claude Opus 5.5, Claude Sonnet 5.5, GPT-OSS 120B","buckets":[{"id":"3p-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":1,"reset_time":"2026-12-01T10:15:18Z"},{"id":"3p-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":1,"reset_time":"2026-11-24T15:15:18Z"}]}]}}}''')
 
@@ -165,7 +165,7 @@ class ServerTests(unittest.TestCase):
             self.assertEqual([a["id"] for a in accounts],
                              ["bridge", "machine", "codex-outside", "gemini-outside", "app-widget"])
             self.assertEqual([a["origin"] for a in accounts], ["envoy", "this_mac", "envoy", "envoy", "app"])
-            self.assertEqual([a["removable"] for a in accounts], [False, False, False, False, True])
+            self.assertEqual([a["removable"] for a in accounts], [True, False, True, True, True])
             rows = json.loads(self.request("GET", "/api/accounts")[1])["accounts"]
             self.assertEqual([row["origin"] for row in rows], [a["origin"] for a in accounts])
             self.assertTrue((server.app_accounts_dir() / "accounts.json").is_file())
@@ -209,7 +209,7 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.post_json("/api/accounts/add", {**update, "label": "WIDGET"})[0], 400)
         self.assertEqual((self.home / "app/accounts.json").read_bytes(), before)
         # Labels may be shared by different providers; ids remain globally unique.
-        self.assertEqual(self.post_json("/api/accounts/add", {"provider": "codex", "label": "Widget", "home": str(codex)})[1]["account"]["id"], "app-widget-2")
+        self.assertEqual(self.post_json("/api/accounts/add", {"provider": "codex", "label": "Widget", "home": str(codex)})[1]["account"]["id"], "codex-Widget")
 
     def test_app_slug_collisions_are_deduplicated(self):
         ids = []
@@ -283,7 +283,7 @@ class ServerTests(unittest.TestCase):
                 "provider": "claude", "label": "Widget", "token": "sk-ant-oat01-fixture"})[0], 200)
         read.assert_called_once_with()
 
-    def test_app_remove_returns_relative_move_or_null(self):
+    def test_app_remove_returns_archive_for_each_provider(self):
         for provider in ("claude", "codex", "gemini"):
             update = {"provider": provider, "label": "Widget"}
             auth = None
@@ -301,13 +301,13 @@ class ServerTests(unittest.TestCase):
             identifier = body["account"]["id"]
             code, body = self.post_json("/api/accounts/remove", {"id": identifier})
             self.assertEqual(code, 200)
+            self.assertEqual(body, {"ok": True, "archive": body["archive"]})
+            self.assertRegex(body["archive"], "^" + identifier + "-[a-f0-9]{32}$")
+            folder = self.home / "app/removed" / body["archive"]
+            self.assertTrue((folder / "manifest.json").is_file())
             if provider == "claude":
-                stamp = datetime.fromtimestamp(10000, server.CREDITS_TIMEZONE).strftime("%Y%m%d-%H%M%S")
-                self.assertEqual(body, {"ok": True, "moved": "removed/" + identifier + "-" + stamp + ".token"})
-                self.assertFalse(Path(body["moved"]).is_absolute())
-                self.assertEqual((self.home / "app" / body["moved"]).read_text(), "sk-ant-oat01-fixture")
+                self.assertEqual((folder / (identifier + ".token")).read_text(), "sk-ant-oat01-fixture")
             else:
-                self.assertEqual(body, {"ok": True, "moved": None})
                 self.assertEqual(auth.read_text(), "fixture credential")
             self.assertNotIn("sk-ant-", json.dumps(body))
 
@@ -349,58 +349,63 @@ class ServerTests(unittest.TestCase):
                 self.assertEqual(row["state"], "ok")
                 self.assertEqual(row["quota_source"], "live")
                 self.assertEqual(self.subprocess.call_args.kwargs["env"]["HOME"], str(home))
-            self.assertEqual(self.post_json("/api/accounts/remove", {"id": account["id"]}), (200, {"ok": True, "moved": None}))
+            code, removal = self.post_json("/api/accounts/remove", {"id": account["id"]})
+            self.assertEqual((code, removal), (200, {"ok": True, "archive": removal["archive"]}))
+            self.assertTrue((self.home / "app/removed" / removal["archive"] / "manifest.json").is_file())
             self.assertTrue(home.is_dir())
         self.assertEqual(auth.read_text(), "fixture auth must remain untouched")
         self.assertEqual(token.read_text(), "fixture Gemini credential")
 
     def test_app_remove_moves_token_and_preserves_envoy_files(self):
         self.token("outside")
-        self.envfile.write_text("CLAUDE_BRIDGE_ACCOUNTS=outside:/fixture\n")
-        self.codex_env.write_text("CODEX_BRIDGE_ACCOUNTS=outside:/fixture/codex\n")
-        self.gemini_env.write_text("GEMINI_BRIDGE_ACCOUNTS=outside:/fixture/gemini\n")
-        before = {p: p.read_bytes() for p in self.directory.iterdir()}
-        before.update({p: p.read_bytes() for p in (self.envfile, self.codex_env, self.gemini_env)})
         _, body = self.post_json("/api/accounts/add", {
             "provider": "claude", "label": "Widget", "token": "sk-ant-oat01-fixture-widget"})
         identifier = body["account"]["id"]
         app = self.home / "app"
         token = app / "tokens" / (identifier + ".token")
         original = token.read_bytes()
-        self.assertEqual(self.post_json("/api/accounts/remove", {"id": "outside"}),
-                         (400, {"ok": False, "error": "outside is managed outside Claude Usage. Hide it instead."}))
+        # An app account stays in its original store if Envoy is configured later.
+        self.envfile.write_text("CLAUDE_BRIDGE_ACCOUNTS=outside:/fixture\n")
+        self.codex_env.write_text("CODEX_BRIDGE_ACCOUNTS=outside:/fixture/codex\n")
+        self.gemini_env.write_text("GEMINI_BRIDGE_ACCOUNTS=outside:/fixture/gemini\n")
+        before = {p: p.read_bytes() for p in self.directory.iterdir()}
+        before.update({p: p.read_bytes() for p in (self.envfile, self.codex_env, self.gemini_env)})
         with patch.object(Path, "unlink", side_effect=AssertionError("removal must never delete")):
             code, body = self.post_json("/api/accounts/remove", {"id": identifier})
             self.assertEqual(code, 200)
             self.assertTrue(body["ok"])
         self.assertFalse(token.exists())
-        moved, = (app / "removed").glob("*.token")
-        self.assertRegex(moved.name, r"^app-widget-\d{8}-\d{6}\.token$")
+        moved, = (app / "removed").glob("*/*.token")
+        self.assertRegex(moved.parent.name, r"^app-widget-[a-f0-9]{32}$")
         self.assertEqual(moved.read_bytes(), original)
         self.assertEqual(moved.stat().st_mode & 0o777, 0o600)
-        self.assertEqual(body, {"ok": True, "moved": "removed/" + moved.name})
+        self.assertEqual(body, {"ok": True, "archive": moved.parent.name})
         self.assertEqual(json.loads((app / "accounts.json").read_text()), {"accounts": []})
         self.assertEqual({p: p.read_bytes() for p in before}, before)
         self.assertEqual(self.post_json("/api/accounts/remove", {"id": identifier}),
                          (400, {"ok": False, "error": "Unknown account"}))
+        self.envfile.write_text("")
         # Reusing a label reserves a new id and preserves both removed tokens.
         _, added = self.post_json("/api/accounts/add", {"provider": "claude", "label": "Widget", "token": "sk-ant-oat01-fixture-new"})
         self.assertEqual(added["account"]["id"], "app-widget-2")
         self.assertEqual(self.post_json("/api/accounts/remove", {"id": added["account"]["id"]})[0], 200)
-        self.assertEqual(len(list((app / "removed").glob("*.token"))), 2)
+        self.assertEqual(len(list((app / "removed").glob("*/*.token"))), 2)
         self.assertEqual(moved.read_bytes(), original)
 
-    def test_app_remove_refuses_machine_other_external_and_unknown_ids(self):
+    def test_app_remove_refuses_machine_and_unknown_but_accepts_envoy_ids(self):
         self.login(org="unmatched")
         self.codex_env.write_text("CODEX_BRIDGE_ACCOUNTS=work:/fixture/home\n")
         self.gemini_env.write_text("GEMINI_BRIDGE_ACCOUNTS=work:/fixture/home\n")
-        for identifier in ("machine", "codex-work", "gemini-work", "app-missing", "../outside", None):
+        for identifier in ("machine", "app-missing", "../outside", None):
             code, body = self.post_json("/api/accounts/remove", {"id": identifier})
             self.assertEqual(code, 400)
             self.assertFalse(body["ok"])
-            self.assertIn(body["error"], ("Unknown account", "This Mac is managed outside Claude Usage. Hide it instead.",
-                "work is managed outside Claude Usage. Hide it instead."))
+            self.assertEqual(body["error"], "This Mac is managed outside Claude Usage. Hide it instead."
+                             if identifier == "machine" else "Unknown account")
         self.assertFalse((self.home / "app").exists())
+        for identifier in ("codex-work", "gemini-work"):
+            code, body = self.post_json("/api/accounts/remove", {"id": identifier})
+            self.assertEqual((code, body), (200, {"ok": True, "archive": body["archive"]}))
 
     def test_app_remove_failed_registry_replace_restores_token(self):
         self.post_json("/api/accounts/add", {"provider": "claude", "label": "Widget", "token": "sk-ant-oat01-fixture"})
@@ -480,8 +485,8 @@ class ServerTests(unittest.TestCase):
         self.assertFalse((self.home / "app").exists())
 
     def test_server_version_is_380(self):
-        self.assertEqual(server.SERVER_VERSION, "3.8.2")
-        self.assertEqual(json.loads(self.request("GET", "/api/ping")[1]), {"ok": True, "version": "3.8.2"})
+        self.assertEqual(server.SERVER_VERSION, "3.9.0")
+        self.assertEqual(json.loads(self.request("GET", "/api/ping")[1]), {"ok": True, "version": "3.9.0"})
 
     def probe_response(self, headers=None):
         self.urlopen.side_effect = lambda *a, **k: Response(headers=headers)
@@ -571,12 +576,31 @@ class ServerTests(unittest.TestCase):
 
     def test_profile_uuid_merges_keychain_and_overrides_stale_local_uuid(self):
         self.token("pho"); self.token("kkpk", "org-kkpk")
+        self.envfile.write_text("CLAUDE_BRIDGE_ACCOUNTS=pho:~/accounts/pho.token,kkpk:~/accounts/kkpk.token\n"
+                                "CLAUDE_BRIDGE_MANUAL_ACCOUNTS=pho\n")
         self.login(local_org="org-kkpk")
         accounts = server.account_registry()
         self.assertEqual(len(accounts), 2)
         machine = next(a for a in accounts if a["machine_login"])
         self.assertEqual((machine["id"], machine["source"], machine["email"]), ("pho", "keychain", "live@example.com"))
         self.assertEqual(self.urlopen.call_args.args[0].full_url, server.PROFILE_URL)
+        self.assertEqual((machine["origin"], machine["removable"], machine["use_mode"]), ("envoy", True, "manual"))
+        self.assertEqual(self.post_json("/api/accounts/remove", {"id": "pho"})[0], 200)
+        self.assertEqual([a["id"] for a in server.account_registry()], ["kkpk", "machine"])
+
+    def test_app_match_keeps_store_and_machine_login(self):
+        _, data = self.post_json("/api/accounts/add", {
+            "provider": "claude", "label": "Work", "token": "sk-ant-oat01-fixture"})
+        identifier = data["account"]["id"]
+        (self.home / "app/tokens" / (identifier + ".json")).write_text(json.dumps({"org_uuid": "org-work"}))
+        self.login(org="org-work")
+        account, = server.account_registry()
+        self.assertEqual((account["id"], account["origin"], account["removable"], account["use_mode"]),
+                         (identifier, "app", True, None))
+        self.assertTrue(account["machine_login"])
+        self.assertEqual(account["source"], "keychain")
+        self.assertEqual(self.post_json("/api/accounts/remove", {"id": identifier})[0], 200)
+        self.assertEqual(server.account_registry()[0]["id"], "machine")
 
     def test_failed_profile_uses_local_org_and_sidecar_email(self):
         self.token()
@@ -592,6 +616,7 @@ class ServerTests(unittest.TestCase):
         accounts = server.account_registry()
         self.assertEqual([a["id"] for a in accounts], ["pho", "machine"])
         self.assertTrue(accounts[-1]["machine_login"])
+        self.assertEqual((accounts[-1]["origin"], accounts[-1]["removable"]), ("this_mac", False))
 
     def test_signed_out_keychain_contributes_nothing(self):
         self.assertEqual(server.account_registry(), [])
@@ -869,7 +894,7 @@ class ServerTests(unittest.TestCase):
         self.assertEqual([a["id"] for a in accounts], ["pho", "codex-pro", "gemini-pho", "gemini-apple"])
         self.assertEqual(accounts[2], {"id": "gemini-pho", "label": "pho", "provider": "gemini",
                                       "source": "gemini", "machine_login": False, "expires_at": "2026-12-19",
-                                      "email": None, "plan": None, "_home": str(self.home / "pho"), "origin": "envoy", "removable": False})
+                                      "email": None, "plan": None, "_home": str(self.home / "pho"), "origin": "envoy", "removable": True, "use_mode": "automatic"})
         self.assertEqual(accounts[3]["_home"], str(self.home))
         self.assertEqual(accounts[3]["expires_at"], "2026-12-05")
         with patch.object(server, "fetch_registered_account", side_effect=lambda a: {"id": a["id"]}):
@@ -1117,7 +1142,7 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(accounts[0]["provider"], "claude")
         self.assertEqual(accounts[1], {"id": "codex-pro", "label": "pro", "provider": "codex",
                                       "source": "codex", "machine_login": False, "expires_at": None,
-                                      "email": None, "plan": None, "_home": str(self.home / ".codex"), "origin": "envoy", "removable": False})
+                                      "email": None, "plan": None, "_home": str(self.home / ".codex"), "origin": "envoy", "removable": True, "use_mode": "automatic"})
         self.assertEqual(accounts[2]["_home"], str(self.home / "edu"))
         self.codex_env.write_text("CODEX_BRIDGE_ACCOUNTS='edu:~,pro:/fixture/pro'\n")
         self.assertEqual([a["_home"] for a in server.codex_registry()], [str(self.home), "/fixture/pro"])
@@ -1427,7 +1452,7 @@ def send(value):
     print(json.dumps(value), flush=True)
 initialize = receive()
 assert initialize == {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
-    "clientInfo": {"name": "claude-usage-widget", "version": "3.8.2"}}}
+    "clientInfo": {"name": "claude-usage-widget", "version": "3.9.0"}}}
 send({"method": "configWarning", "params": {}})
 send({"id": 1, "result": {}})
 assert receive() == {"jsonrpc": "2.0", "method": "initialized"}
@@ -1519,7 +1544,7 @@ sys.stdin.read()
         with patch.object(server, "fetch_usage", return_value=usage), patch.object(server, "fetch_account", return_value={"logged_in": False}):
             self.assertEqual(json.loads(self.request("GET", "/api/usage")[1]), usage)
             self.assertEqual(json.loads(self.request("GET", "/api/account")[1]), {"logged_in": False})
-        self.assertEqual(self.request("GET", "/api/ping"), (200, b'{"ok":true,"version":"3.8.2"}'))
+        self.assertEqual(self.request("GET", "/api/ping"), (200, b'{"ok":true,"version":"3.9.0"}'))
         for path in ("/", "/index.html"):
             code, body = self.request("GET", path)
             self.assertEqual(code, 200)
@@ -1576,6 +1601,809 @@ sys.stdin.read()
             self.assertTrue(called.wait(timeout=2))
         httpd.shutdown.assert_called_once_with()
         self.assertIsNot(shutdown_threads[0], threading.current_thread())
+
+
+class AccountTests(unittest.TestCase):
+    enter = ServerTests.enter
+    post_json = ServerTests.post_json
+    token = ServerTests.token
+    secret = "sk-ant-oat01-" + "synthetic_" * 10
+    code = "fixture-pasted-code"
+    headers = {"Host": "localhost", "X-Widget": "1"}
+
+    def setUp(self):
+        ServerTests.setUp(self)
+        self.app = self.home / "app"
+        self.addCleanup(server.shutil.rmtree, self.home)
+        self.enter(patch.dict(os.environ, {"CLAUDE_USAGE_CLAUDE_BIN": str(self.home / "missing-claude")}))
+        self.enter(patch.object(server, "_signins", {}))
+        self.verify = self.enter(patch.object(server._credits_opener, "open", side_effect=lambda *args, **kw: Response()))
+        self.deliveries = []
+        self.now = 0
+        self.delivery = server.SyncDelivery(self.transport, lambda: self.now)
+        self.enter(patch.object(server, "sync_delivery", self.delivery))
+        self.schedule = self.enter(patch.object(self.delivery, "start"))
+        self.timer = self.enter(patch.object(server.threading, "Timer"))
+        self.messages = []
+        # Trace exception messages even when a worker catches the exception and
+        # replaces it with a public error. Include the HTTP thread and CLI workers.
+        def record(frame, event, arg):
+            if frame.f_globals is not vars(server):
+                return None
+            if event == "exception":
+                self.messages.append(str(arg[1]))
+            frame.f_trace_lines = False
+            return record
+        self.addCleanup(sys.settrace, sys.gettrace())
+        self.addCleanup(threading.settrace, getattr(threading, "gettrace", lambda: None)())
+        sys.settrace(record)
+        threading.settrace(record)
+        self.children = []
+        self.printed = self.enter(patch("builtins.print", side_effect=self.record_print))
+        self.addCleanup(self.check_private)
+        self.addCleanup(self.finish)
+
+    def finish(self):
+        server.shutdown_signins()
+        for session in server._signins.values():
+            if hasattr(session, "thread"):
+                session.thread.join(3)
+                self.assertFalse(session.thread.is_alive())
+        for child in self.children:
+            self.assertIsNotNone(child.poll())
+
+    def record_print(self, *args, **kwargs):
+        self.messages.append(str(args))
+        self.fail("Server printed during an account operation")
+
+    def check_private(self):
+        self.printed.assert_not_called()
+        for message in self.messages:
+            for value in (self.secret, self.code, "private-gemini-token", "private-codex-token"):
+                self.assertNotIn(value, message)
+
+    def request(self, method, path, headers=None, body=b""):
+        status, data = ServerTests.request(self, method, path, headers, body)
+        self.messages.append(data.decode())
+        if "/signin" not in path:
+            self.assertNotIn(b"https://login.invalid/", data)
+        return status, data
+
+    def get(self, route):
+        status, data = self.request("GET", "/api/accounts/" + route, self.headers)
+        self.assertEqual(status, 200, data)
+        return json.loads(data)
+
+    def post(self, route, **update):
+        status, data = self.post_json("/api/accounts/" + route, update)
+        self.assertEqual(status, 200, data)
+        self.assertTrue(data["ok"])
+        return data
+
+    def failure(self, route, **update):
+        status, data = self.post_json("/api/accounts/" + route, update)
+        self.assertIn(status, (400, 404, 409))
+        self.assertEqual(data, {"ok": False, "error": data["error"]})
+        return data["error"]
+
+    def transport(self, host, payload):
+        self.assertFalse(server._app_accounts_lock.locked())
+        self.assertNotIn(str(self.home), json.dumps(payload))
+        self.assertNotRegex(json.dumps(payload), r'"\s*:\s*"/')
+        self.deliveries.append((host, payload))
+        return {"ok": True}
+
+    def invariant(self, provider):
+        prefix = provider.upper() + "_BRIDGE_"
+        values = server.bridge_values(provider)
+        labels = {item.split(":")[0] for item in values.get(prefix + "ACCOUNTS", "").split(",") if item}
+        manual = set(filter(None, values.get(prefix + "MANUAL_ACCOUNTS", "").split(",")))
+        self.assertFalse(manual - labels)
+        if labels:
+            self.assertTrue(labels - manual)
+        else:
+            self.assertNotIn(prefix + "MANUAL_ACCOUNTS", values)
+            self.assertNotIn(prefix + "ACCOUNTS", values)
+        return labels, manual
+
+    def test_env_invariant_every_edit_and_byte_preservation(self):
+        self.token("one")
+        prefix = b"# heading\r\nUNRELATED=$(false)  \xff\r\n"
+        tail = b"# keep me\r\nexport OTHER='value # data'  \r\n"
+        original = (prefix + b'  export CLAUDE_BRIDGE_ACCOUNTS = "one:~/accounts/one.token"  \r\n'
+                    + b"export CLAUDE_BRIDGE_MANUAL_ACCOUNTS='missing'\r\n" + tail)
+        self.envfile.write_bytes(original)
+        # Invalid bytes in unrelated settings must survive a surgical rewrite.
+        account = self.post("add", provider="claude", label="Team One", token=self.secret)["account"]
+        self.assertEqual((account["id"], account["label"], account["origin"]), ("Team-One", "Team-One", "envoy"))
+        self.assertEqual(self.invariant("claude"), ({"one", "Team-One"}, {"Team-One"}))
+        edited = self.envfile.read_bytes()
+        self.assertTrue(edited.startswith(prefix + b'  export CLAUDE_BRIDGE_ACCOUNTS = "one:~/accounts/one.token,Team-One:'))
+        self.assertTrue(edited.endswith(b'"  \r\n' + b"export CLAUDE_BRIDGE_MANUAL_ACCOUNTS='Team-One'\r\n" + tail))
+        backup, = self.home.glob("env.bak-????-??-??")
+        for path in (self.envfile, backup, self.directory / "Team-One.token"):
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        for route, args in (("remove", {}), ("use", {"mode": "manual"})):
+            self.assertEqual(self.failure(route, id="one", **args), "Set another account to Automatic first.")
+            self.assertEqual(self.envfile.read_bytes(), edited)
+        self.post("use", id="Team-One", mode="automatic")
+        self.assertEqual(self.invariant("claude")[1], set())
+        self.post("use", id="one", mode="manual")
+        self.assertEqual(self.invariant("claude")[1], {"one"})
+        archive = self.post("remove", id="one")["archive"]
+        self.assertEqual(self.invariant("claude"), ({"Team-One"}, set()))
+        folder = self.app / "removed" / archive
+        self.assertEqual(folder.stat().st_mode & 0o777, 0o700)
+        self.assertEqual((folder / "manifest.json").stat().st_mode & 0o777, 0o600)
+        self.assertEqual(json.loads((folder / "one.json").read_text())["label"], "one")
+        self.assertFalse((self.directory / "one.token").exists())
+        self.assertEqual(self.get("removed")["removed"], [
+            {"provider": "claude", "label": "one", "archive": archive, "removed_at": server.account_timestamp()}])
+        self.post("restore", archive=archive)
+        self.assertEqual(self.invariant("claude")[1], {"one"})
+        self.assertTrue((self.directory / "one.json").exists())
+        self.assertEqual(self.get("removed"), {"removed": []})
+        self.post("remove", id="one")
+        self.assertEqual(self.failure("use", id="Team-One", mode="manual"), server.LAST_AUTOMATIC)
+        only = self.post("remove", id="Team-One")["archive"]
+        self.invariant("claude")
+        self.assertEqual(self.envfile.read_bytes(), prefix + tail)
+        self.post("restore", archive=only)
+        self.assertEqual(self.invariant("claude"), ({"Team-One"}, set()))
+        self.assertEqual(backup.read_bytes(), original)
+        self.assertEqual((self.directory / "Team-One.token").read_text(), self.secret)
+
+    def test_provider_lists_restore_every_path_model_and_date(self):
+        for provider, env, settings in (
+                ("codex", self.codex_env, "export CODEX_BRIDGE_ACCOUNT_PATHS='b:~/a|~/b;a:~/x;b:/fixture'\n"),
+                ("gemini", self.gemini_env, 'GEMINI_BRIDGE_ACCOUNT_MODELS="a:one;b:two|three"\n'
+                                          "GEMINI_BRIDGE_PLAN_ENDS=b:2027-01-01,a:2027-02-02\n")):
+            key = provider.upper() + "_BRIDGE_"
+            original = key + "ACCOUNTS=a:~/a,b:~/b\n" + key + "MANUAL_ACCOUNTS=b\n" + settings
+            env.write_text(original)
+            self.assertEqual(self.failure("remove", id=provider + "-a"), server.LAST_AUTOMATIC)
+            archive = self.post("remove", id=provider + "-b")["archive"]
+            self.assertNotIn("b:", env.read_text())
+            self.assertEqual(self.invariant(provider), ({"a"}, set()))
+            manifest = json.loads((self.app / "removed" / archive / "manifest.json").read_text())
+            self.assertEqual((manifest["position"], manifest["home"], manifest["use_mode"]),
+                             (1, str(self.home / "b"), "manual"))
+            self.post("restore", archive=archive)
+            self.assertEqual(env.read_text(), original)
+            self.assertEqual(self.invariant(provider), ({"a", "b"}, {"b"}))
+
+    def test_remove_and_restore_roll_back_on_env_failure(self):
+        self.token("one")
+        self.envfile.write_text("CLAUDE_BRIDGE_ACCOUNTS=one:~/accounts/one.token\n")
+        original = {p: p.read_bytes() for p in self.directory.iterdir()}
+        real_replace = os.replace
+
+        def fail(source, target):
+            if target == self.envfile:
+                raise OSError("private failure")
+            real_replace(source, target)
+        with patch.object(os, "replace", fail):
+            self.failure("remove", id="one")
+        self.assertEqual({p: p.read_bytes() for p in self.directory.iterdir()}, original)
+        self.assertEqual(self.get("removed")["removed"], [])
+        archive = self.post("remove", id="one")["archive"]
+        with patch.object(os, "replace", fail):
+            self.failure("restore", archive=archive)
+        self.assertEqual(self.get("removed")["removed"][0]["archive"], archive)
+        self.assertFalse(list(self.directory.iterdir()))
+        self.post("add", provider="claude", label="One", token=self.secret)
+        self.failure("restore", archive=archive)
+        self.assertTrue((self.app / "removed" / archive / "one.token").exists())
+
+    def test_setup_guards_body_limits_and_order(self):
+        for route in ("setup", "signin?id=no"):
+            for headers in ({"Host": "localhost"}, dict(self.headers, Origin="https://invalid.example"),
+                            dict(self.headers, Host="example.invalid")):
+                self.assertEqual(self.request("GET", "/api/accounts/" + route, headers)[0], 403)
+        for route in ("use", "restore", "order", "sync/apply", "sync/hosts", "signin", "signin/code",
+                      "signin/confirm", "signin/cancel"):
+            self.assertEqual(self.post_json("/api/accounts/" + route, {}, {"Host": "localhost"})[0], 403)
+            self.assertEqual(self.failure(route, data="x" * (65536 if route == "sync/apply" else 4096)), "invalid body")
+        self.post("sync/apply", action="remove", provider="claude", label="missing", padding="x" * 5000)
+        self.token("one")
+        self.token("two")
+        self.envfile.write_text('CLAUDE_BRIDGE_ACCOUNTS="one:~/accounts/one.token,two:~/accounts/two.token"\n'
+                                "CLAUDE_USAGE_ACCOUNT_ORDER=two,one\n")
+        self.codex_env.write_text("CODEX_BRIDGE_ACCOUNTS=a:~/a,b:~/b\n")
+        self.assertEqual(self.get("setup"), {"providers": {
+            "claude": {"available": False, "store": "envoy"}, "codex": {"available": False, "store": "envoy"},
+            "gemini": {"available": False, "store": "app"}}, "sync": {"hosts": []}})
+        before = self.envfile.read_bytes()
+        self.post("order", ids=["codex-b", "one", "codex-a", "missing", "two"])
+        self.assertEqual(self.envfile.read_bytes(), before)
+        self.post("add", provider="claude", label="three", token=self.secret)
+        self.assertEqual([a["id"] for a in server.account_registry()], ["one", "two", "three", "codex-b", "codex-a"])
+        self.assertNotIn("missing", server.read_app_accounts()["order"])
+        self.assertFalse(server.queue_path().exists())
+        self.schedule.assert_not_called()
+
+
+    def fake(self, provider, body):
+        path = self.home / provider
+        path.write_text("#!" + sys.executable + "\nimport os, sys, json, subprocess, signal\n"
+                        "from pathlib import Path\n" + body)
+        path.chmod(0o700)
+        key = "CLAUDE_USAGE_" + ("AGY" if provider == "agy" else provider.upper() + "_BIN")
+        os.environ[key] = str(path)
+
+        def launch(args, **kwargs):
+            self.assertIn(Path(args[0]), [self.home / name for name in ("claude", "codex", "agy")])
+            self.assertFalse(server._app_accounts_lock.locked())
+            self.assertTrue(kwargs["start_new_session"])
+            self.messages.append(str(args))
+            process = self.real_popen(args, **kwargs)
+            self.children.append(process)
+            return process
+        self.popen.side_effect = launch
+
+    def fake_claude(self, wait=False, reject=False):
+        self.fake("claude", r'''
+assert not any(k.startswith(("ANTHROPIC", "CLAUDE")) for k in os.environ)
+if sys.argv[1:] == ["auth", "status"]:
+    print('{"loggedIn":true}')
+    sys.exit(0)
+assert os.isatty(0) and os.get_terminal_size(0).columns >= 600
+assert sys.argv[1:] in (["setup-token"], ["auth", "login"])
+assert Path(os.environ["BROWSER"]).stat().st_mode & 0o777 == 0o700
+subprocess.run([os.environ["BROWSER"], "https://login.invalid/oauth?code=true&redirect_uri=http://localhost/callback"], check=True)
+print("\033[32mhttps://login.invalid/oauth?code=true&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback\033[0m", flush=True)
+''' + ('''assert input("Paste code here if prompted >") == "fixture-pasted-code"\n''' if wait else "") + r'''
+if ''' + repr(reject) + r''':
+    print("OAuth \033[31merror\033[0m: Request failed with status code 400")
+    print("Press Enter to retry.", flush=True)
+    signal.pause()
+if sys.argv[1] == "setup-token":
+    token = "sk-ant-oat01-" + "synthetic_" * 10
+    print("\033]0;test\007\033[32m" + token[:50] + "\033[0m\r\n  " + token[50:])
+''')
+
+    def fake_codex_signin(self, email="test@example.invalid", busy=False, block=False):
+        self.fake("codex", "email = " + repr(email) + "\n" + r'''
+import base64
+assert sys.argv[1:] == ["app-server"]
+home = Path(os.environ["CODEX_HOME"])
+assert home.stat().st_mode & 0o777 == 0o700
+def receive():
+    return json.loads(input())
+def send(**fields):
+    print(json.dumps(fields), flush=True)
+assert receive()["method"] == "initialize"
+send(id=1, result={})
+assert receive()["method"] == "initialized"
+start = receive()
+assert start["method"] == "account/login/start" and start["params"] == {"type": "chatgpt"}
+''' + ('''send(id=2, error={"message":"address already in use 1455 private-codex-token"})
+sys.exit(1)
+''' if busy else "") + r'''
+send(id=2, result={"loginId":"test-login", "authUrl":"https://login.invalid/codex"})
+''' + ('''cancel = receive()
+assert cancel["method"] == "account/login/cancel" and cancel["params"] == {"loginId":"test-login"}
+(home / "cancelled").write_text("yes")
+sys.exit(0)
+''' if block else "") + r'''
+claims = {"email": email, "https://api.openai.com/auth":{"chatgpt_plan_type":"pro"}}
+payload = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
+(home / "auth.json").write_text(json.dumps({"tokens":{"id_token":"header." + payload + ".signature",
+                                                       "access_token":"private-codex-token"}}))
+send(method="account/login/completed", params={"loginId":"test-login", "success":True, "error":None})
+sys.stdin.read()
+''')
+
+    def fake_gemini(self, block=False, reject=False):
+        self.fake("agy", r'''
+assert os.isatty(0) and os.environ["SSH_CONNECTION"] and os.environ["SSH_TTY"]
+assert os.environ["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] == "1"
+home = Path.home()
+assert home.stat().st_mode & 0o777 == 0o700
+assert input("Select login method") == ""
+''' + (r'''
+child = subprocess.Popen([sys.executable, "-c", "import signal; signal.pause()"])
+(home / "child").write_text(str(child.pid))
+''' if block else "") + r'''
+print("https://accounts.google.com/o/oauth2/auth?prompt=login", flush=True)
+assert input("Code: ") == "fixture-pasted-code"
+if ''' + repr(reject) + r''':
+    print("Got an error:  token exchange failed: private-gemini-token")
+    print("Press any key to go back.", flush=True)
+    signal.pause()
+token = home / ".gemini/antigravity-cli/antigravity-oauth-token"
+token.parent.mkdir(parents=True, exist_ok=True)
+token.write_text("private-gemini-token")
+signal.pause()
+''')
+
+    def begin(self, **update):
+        info = self.post("signin", **update)["signin"]
+        self.assertEqual(set(info), {"id", "provider", "label", "state", "url", "manual_url", "needs_code",
+                                     "account_id", "organization_new", "same_as", "email", "plan", "expires_at", "error"})
+        return info["id"]
+
+    def state(self, identifier, expected, manual=False):
+        session = server.signin_session(identifier)
+        with session.changed:
+            session.changed.wait_for(lambda: session.info["state"] in server.FINISHED
+                                     or (session.info["state"] == expected and
+                                         (not manual or session.info["manual_url"])), timeout=4)
+        info = self.get("signin?id=" + identifier)["signin"]
+        self.assertEqual(info["state"], expected, info)
+        return info
+
+    def test_wrong_pasted_codes_fail_and_stop_waiting_clis(self):
+        self.fake_claude(wait=True, reject=True)
+        self.fake_gemini(reject=True)
+        for provider in ("claude", "gemini"):
+            with self.subTest(provider=provider):
+                identifier = self.begin(provider=provider, label="team")
+                self.state(identifier, "waiting", manual=True)
+                start = time.monotonic()
+                self.post("signin/code", id=identifier, code=self.code)
+                info = self.state(identifier, "failed")
+                self.assertLess(time.monotonic() - start, 2)
+                self.assertEqual(info["error"], "That code did not work. Try again and copy the whole code.")
+                self.assertIsNotNone(self.children[-1].poll())
+        self.verify.assert_not_called()
+        self.assertEqual(server.file_accounts(), [])
+
+    def test_claude_oauth_error_without_code_fails_immediately(self):
+        self.fake_claude(reject=True)
+        start = time.monotonic()
+        info = self.state(self.begin(provider="claude", label="team"), "failed")
+        self.assertLess(time.monotonic() - start, 2)
+        self.assertEqual(info["error"], "Sign-in was not completed. Try again.")
+        self.assertIsNotNone(self.children[-1].poll())
+        self.verify.assert_not_called()
+
+    def test_idle_pty_ticks_do_not_parse_terminal_output(self):
+        self.fake_claude(wait=True)
+        read = server.Signin.read
+        chunks = []
+        idle = threading.Event()
+
+        def observe(session, fd):
+            chunk = read(session, fd)
+            chunks.append(chunk)
+            if session.info["state"] == "waiting" and chunk is None:
+                idle.set()
+            return chunk
+
+        with patch.object(server.Signin, "read", observe), patch.object(
+                server, "terminal_text", wraps=server.terminal_text) as parse:
+            identifier = self.begin(provider="claude", label="team")
+            self.state(identifier, "waiting", manual=True)
+            self.assertTrue(idle.wait(2))
+            self.post("signin/cancel", id=identifier)
+            self.assertEqual(parse.call_count, sum(bool(chunk) for chunk in chunks))
+
+    def test_claude_pty_paste_duplicate_confirm_and_repair(self):
+        self.fake_claude(wait=True)
+        self.assertTrue(self.get("setup")["providers"]["claude"]["available"])
+        identifier = self.begin(provider="claude", label="Team One")
+        waiting = self.state(identifier, "waiting", manual=True)
+        self.assertIn("localhost", waiting["url"])
+        self.assertIn("platform.claude.com", waiting["manual_url"])
+        self.assertFalse(waiting["needs_code"])
+        self.post("signin/code", id=identifier, code=self.code)
+        info = self.state(identifier, "ready")
+        self.assertEqual((info["account_id"], info["organization_new"], info["email"]), ("app-team-one", True, None))
+        path = self.app / "tokens/app-team-one.token"
+        self.assertEqual(path.read_text(), self.secret)
+        meta = json.loads(path.with_suffix(".json").read_text())
+        self.assertEqual(set(meta), {"label", "org_uuid", "created_at", "expires_at", "email_verified", "created_on"})
+        self.assertEqual(meta["expires_at"], info["expires_at"])
+        self.assertEqual((server.credit_datetime(meta["expires_at"]) - server.credit_datetime(meta["created_at"])).days, 365)
+        request = self.verify.call_args.args[0]
+        self.assertEqual(request.full_url, server.MESSAGES_URL)
+        self.assertEqual(json.loads(request.data)["max_tokens"], 1)
+        self.assertEqual(request.headers["Authorization"], "Bearer " + self.secret)
+        self.fake_claude()
+        duplicate = self.begin(provider="claude", label="Other")
+        self.assertEqual(self.state(duplicate, "duplicate")["same_as"], ["Team One"])
+        self.assertFalse((self.app / "tokens/app-other.token").exists())
+        self.post("signin/confirm", id=duplicate)
+        self.assertEqual(self.state(duplicate, "ready")["account_id"], "app-other")
+        self.verify.side_effect = lambda *a, **kw: Response(headers={"anthropic-organization-id": "org-other"})
+        wrong = self.begin(account_id="app-team-one")
+        self.assertEqual(self.state(wrong, "failed")["error"], server.DIFFERENT_ACCOUNT)
+        self.assertEqual(path.read_text(), self.secret)
+        self.assertEqual(json.loads(path.with_suffix(".json").read_text()), meta)
+        self.verify.side_effect = lambda *a, **kw: Response()
+        path.write_text("sk-ant-oat01-previous")
+        self.state(self.begin(account_id="app-team-one"), "ready")
+        backup, = (self.app / "previous").glob("*/app-team-one.token")
+        self.assertEqual(backup.read_text(), "sk-ant-oat01-previous")
+        self.assertEqual(path.read_text(), self.secret)
+        self.assertNotIn(b"org-pho", self.request("GET", "/api/accounts")[1])
+
+    def test_machine_login_status_and_cli_missing(self):
+        for provider, product in (("claude", "Claude Code"), ("codex", "Codex"), ("gemini", "Gemini")):
+            info = self.state(self.begin(provider=provider, label="work"), "failed")
+            self.assertIn(product, info["error"])
+        self.fake_claude()
+        self.assertEqual(self.state(self.begin(purpose="this_mac"), "ready")["account_id"], "machine")
+        self.assertEqual(self.popen.call_args.args[0][1:], ["auth", "status"])
+        self.verify.assert_not_called()
+
+    def test_codex_protocol_links_identity_wrong_account_busy_cancel(self):
+        self.codex_env.write_text("CODEX_BRIDGE_ACCOUNTS=other:~/other\n")
+        base = self.home / ".codex"
+        base.mkdir()
+        for name in ("rules", "skills", "AGENTS.md", "config.toml"):
+            (base / name).touch()
+        self.fake_codex_signin()
+        info = self.state(self.begin(provider="codex", label="Team One"), "ready")
+        self.assertEqual((info["email"], info["plan"], info["account_id"]),
+                         ("test@example.invalid", "pro", "codex-Team-One"))
+        home = self.app / "codex/Team-One"
+        for name in ("rules", "skills", "AGENTS.md", "config.toml"):
+            self.assertEqual((home / name).resolve(), (base / name).resolve())
+        old = (home / "auth.json").read_bytes()
+        self.assertEqual(self.invariant("codex")[1], {"Team-One"})
+        self.fake_codex_signin("other@example.invalid")
+        self.assertEqual(self.state(self.begin(account_id=info["account_id"]), "failed")["error"], server.DIFFERENT_ACCOUNT)
+        self.assertEqual((home / "auth.json").read_bytes(), old)
+        self.fake_codex_signin()
+        duplicate = self.begin(provider="codex", label="duplicate")
+        self.assertEqual(self.state(duplicate, "duplicate")["same_as"], ["Team-One"])
+        self.assertFalse((self.app / "codex/duplicate/auth.json").exists())
+        self.post("signin/confirm", id=duplicate)
+        self.state(duplicate, "ready")
+        self.assertEqual((self.app / "codex/duplicate/auth.json").read_bytes(), old)
+        self.fake_codex_signin(busy=True)
+        self.assertIn("1455", self.state(self.begin(provider="codex", label="busy"), "failed")["error"])
+        self.fake_codex_signin(block=True)
+        login = self.begin(provider="codex", label="block")
+        self.state(login, "waiting")
+        self.post("signin/cancel", id=login)
+        self.state(login, "cancelled")
+        self.assertTrue((self.app / "codex/block/cancelled").exists())
+        self.assertIsNotNone(self.children[-1].poll())
+
+    def test_gemini_menu_code_and_envoy_label(self):
+        self.gemini_env.write_text("GEMINI_BRIDGE_ACCOUNTS=one:~/one\n")
+        self.fake_gemini()
+        login = self.begin(provider="gemini", label="Team One.A_B")
+        waiting = self.state(login, "waiting")
+        self.assertTrue(waiting["needs_code"])
+        self.assertIn("accounts.google.com", waiting["manual_url"])
+        self.post("signin/code", id=login, code=self.code)
+        info = self.state(login, "ready")
+        self.assertEqual(info["label"], "team-one-a-b")
+        token = self.app / "gemini/team-one-a-b/home" / server.GEMINI_TOKEN
+        self.assertEqual(token.read_text(), "private-gemini-token")
+        self.assertIsNotNone(self.children[-1].poll())
+        self.assertEqual(self.invariant("gemini")[1], {"team-one-a-b"})
+
+    def test_cancel_timeout_supersede_and_shutdown_kill_process_groups(self):
+        self.fake_gemini(block=True)
+        for action in ("cancel", "timeout", "supersede", "shutdown"):
+            with self.subTest(action=action):
+                with patch.object(server, "SIGNIN_TIMEOUT", 0.9 if action == "timeout" else 10):
+                    identifier = self.begin(provider="gemini", label=action)
+                self.state(identifier, "waiting")
+                process = self.children[-1]
+                child = int((self.app / "gemini" / action / "home/child").read_text())
+                self.assertEqual(os.getpgid(child), process.pid)
+                if action == "cancel":
+                    self.post("signin/cancel", id=identifier)
+                elif action == "supersede":
+                    self.state(self.begin(provider="claude", label="next"), "failed")
+                elif action == "shutdown":
+                    server.shutdown_signins()
+                info = self.state(identifier, "failed" if action == "timeout" else "cancelled")
+                if action == "timeout":
+                    self.assertIn("timed out", info["error"])
+                self.assertIsNotNone(process.poll())
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(child, 0)
+                with self.assertRaises(ProcessLookupError):
+                    os.killpg(process.pid, 0)
+
+
+    def test_sync_queue_per_host_retry_restart_and_no_secrets(self):
+        for bad in ("-oProxyCommand", "x y", "host;echo", "/tmp", self.secret, "", None):
+            self.failure("sync/hosts", hosts=[bad])
+        self.post("sync/hosts", hosts=["alpha", "beta"])
+        self.envfile.write_text("CLAUDE_BRIDGE_ACCOUNTS=one:~/accounts/one.token\n")
+        self.token("one")
+        self.post("add", provider="claude", label="two", token=self.secret)
+        self.post("use", id="two", mode="automatic")
+        self.post("order", ids=["two", "one"])
+        archive = self.post("remove", id="two")["archive"]
+        queue = server.queue_path()
+        self.assertEqual(queue.stat().st_mode & 0o777, 0o600)
+        self.assertNotIn(self.secret, queue.read_text())
+        self.assertNotIn(str(self.home), queue.read_text())
+        self.assertEqual(self.get("setup")["sync"]["hosts"], [
+            {"host": host, "pending": 4, "error": None} for host in ("alpha", "beta")])
+        self.delivery.transport = lambda host, data: None
+        self.delivery.drain("alpha")
+        self.timer.assert_called_once_with(300, self.delivery.retry_host, ("alpha",))
+        self.assertTrue(self.get("setup")["sync"]["hosts"][0]["error"])
+        self.delivery.transport = self.transport
+        self.delivery.drain("beta")
+        self.assertEqual(self.deliveries[0][1]["token"], self.secret)
+        self.post("restore", archive=archive)
+        self.now = 299
+        self.delivery.drain("alpha")
+        self.assertEqual([h for h, _ in self.deliveries], ["beta"] * 4)
+        self.now = 300
+        self.delivery.drain("alpha")
+        restarted = server.SyncDelivery(self.transport, lambda: 0)
+        restarted.drain("beta")
+        for host in ("alpha", "beta"):
+            self.assertEqual([payload["action"] for name, payload in self.deliveries if name == host],
+                             ["add", "use", "order", "remove", "restore"])
+        self.assertEqual(self.get("setup")["sync"]["hosts"], [
+            {"host": host, "pending": 0, "error": None} for host in ("alpha", "beta")])
+
+    def test_sync_permanent_rejection_advances_and_message_lasts_until_success(self):
+        self.post("sync/hosts", hosts=["first", "second"])
+        self.post("add", provider="claude", label="team", token=self.secret)
+        self.post("order", ids=["app-team"])
+        attempted = []
+        def transport(host, payload):
+            attempted.append(payload["action"])
+            if payload["action"] == "add":
+                return {"ok": False, "error": "The label is already in use."}
+            return None
+        self.delivery.transport = transport
+        self.delivery.drain("first")
+        self.assertEqual(attempted, ["add", "order"])
+        self.assertEqual(self.get("setup")["sync"]["hosts"], [
+            {"host": "first", "pending": 1, "error": "The label is already in use."},
+            {"host": "second", "pending": 2, "error": None}])
+        self.delivery.transport = self.transport
+        self.delivery.drain("second")
+        self.assertEqual(self.get("setup")["sync"]["hosts"][0]["error"], "The label is already in use.")
+        self.now += 300
+        self.delivery.drain("first")
+        self.assertEqual(self.get("setup")["sync"]["hosts"][0], {"host": "first", "pending": 0, "error": None})
+        self.assertEqual([data["action"] for host, data in self.deliveries if host == "first"], ["order"])
+
+    def test_sync_payload_rejection_and_private_peer_error_drop_without_retry(self):
+        self.post("sync/hosts", hosts=["peer"])
+        self.post("add", provider="claude", label="team", token=self.secret)
+        (self.app / "tokens/app-team.token").write_text("invalid")
+        self.delivery.drain("peer")
+        self.assertEqual(self.deliveries, [])
+        self.assertEqual(self.get("setup")["sync"]["hosts"], [
+            {"host": "peer", "pending": 0, "error": "Sign in again to sync this account."}])
+        self.post("order", ids=["app-team"])
+        self.delivery.transport = lambda host, payload: {"ok": False, "error": "Rejected " + self.secret}
+        self.delivery.drain("peer")
+        self.assertEqual(self.get("setup")["sync"]["hosts"], [
+            {"host": "peer", "pending": 0, "error": "Could not apply this account change."}])
+        self.timer.assert_not_called()
+        self.delivery.transport = self.transport
+        self.post("remove", id="app-team")
+        self.delivery.drain("peer")
+        self.assertEqual(self.get("setup")["sync"]["hosts"][0]["error"], None)
+
+    def test_sync_ssh_failure_non_json_and_old_peer_retry_same_change(self):
+        self.post("sync/hosts", hosts=["peer"])
+        self.post("add", provider="claude", label="team", token=self.secret)
+        self.post("order", ids=["app-team"])
+        self.delivery.transport = server.ssh_apply
+        self.subprocess.side_effect = None
+        before = server.queue_path().read_bytes()
+        for code, reply in ((255, b'{"ok":false,"error":"rejected"}'), (0, b"unavailable"),
+                            (0, b'{"ok":false,"error":"not_found"}')):
+            self.subprocess.return_value = subprocess.CompletedProcess([], code, reply)
+            self.delivery.drain("peer")
+            self.assertEqual(server.queue_path().read_bytes(), before)
+            self.assertEqual(self.delivery.retry["peer"], self.now + 300)
+            self.now += 300
+        self.assertEqual(self.timer.call_count, 3)
+        self.subprocess.side_effect = [
+            subprocess.CompletedProcess([], 0, b'{"ok":false,"error":"Cannot add."}'),
+            subprocess.CompletedProcess([], 0, b'{"ok":true}')]
+        self.delivery.drain("peer")
+        self.assertEqual([json.loads(call.kwargs["input"])["action"] for call in self.subprocess.call_args_list],
+                         ["add", "add", "add", "add", "order"])
+        self.assertEqual(self.get("setup")["sync"]["hosts"], [{"host": "peer", "pending": 0, "error": None}])
+
+    def test_sync_apply_is_local_idempotent_and_uses_receiver_home(self):
+        import base64
+        self.post("sync/hosts", hosts=["peer"])
+        self.envfile.write_text("CLAUDE_BRIDGE_ACCOUNTS=one:~/accounts/one.token\n")
+        self.token("one")
+        for provider, credential in (
+                ("claude", {"token": self.secret}),
+                ("gemini", {"credential": base64.b64encode(b"private-gemini-token").decode()})):
+            reference = {"provider": provider, "label": "team"}
+            for _ in range(2):
+                self.post("sync/apply", action="add", **reference, **credential)
+            account = server.matching_account(server.file_accounts(), reference)
+            self.assertIsNotNone(account)
+            if provider == "claude":
+                self.assertEqual(server.credential_path(account), self.directory / "team.token")
+                self.post("sync/apply", action="use", **reference, mode="automatic")
+                self.assertEqual(self.invariant(provider)[1], set())
+                self.failure("sync/apply", action="add", **reference, token="sk-ant-oat01-other")
+                self.post("sync/apply", action="signin", **reference, token="sk-ant-oat01-other")
+                self.assertEqual(server.credential_path(account).read_text(), "sk-ant-oat01-other")
+                self.post("sync/apply", action="order", accounts=[reference, {"provider": "claude", "label": "one"}])
+                self.assertEqual(server.read_app_accounts()["order"], ["team", "one"])
+                credential = {"token": "sk-ant-oat01-other"}
+            else:
+                self.assertEqual(server.credential_path(account), self.app / "gemini/team/home" / server.GEMINI_TOKEN)
+                self.assertEqual(server.credential_path(account).read_text(), "private-gemini-token")
+            for action in ("remove", "remove", "restore", "restore"):
+                self.post("sync/apply", action=action, **reference, **credential)
+        self.assertFalse(server.queue_path().exists())
+        self.assertEqual(self.get("setup")["sync"]["hosts"][0]["pending"], 0)
+        self.schedule.assert_called_once()
+        self.subprocess.assert_not_called()
+
+    def test_sync_codex_no_login_material_and_unknown_peer_is_ignored(self):
+        self.post("sync/hosts", hosts=["peer"])
+        self.fake_codex_signin()
+        account_id = self.state(self.begin(provider="codex", label="Example"), "ready")["account_id"]
+        self.state(self.begin(account_id=account_id), "ready")
+        self.assertFalse(server.queue_path().exists())
+        archive = self.post("remove", id=account_id)["archive"]
+        self.post("restore", archive=archive)
+        self.delivery.drain("peer")
+        self.assertEqual(self.deliveries, [
+            ("peer", {"provider": "codex", "label": "Example", "action": action})
+            for action in ("remove", "restore")])
+        for action in ("add", "signin", "remove", "use", "restore"):
+            self.post("sync/apply", provider="codex", label="missing", action=action, mode="manual")
+        self.assertEqual(len(server.file_accounts()), 1)
+        self.assertFalse((self.app / "codex/missing").exists())
+
+    def test_sync_signins_read_credentials_at_delivery_and_ssh_stdin_only(self):
+        self.post("sync/hosts", hosts=["peer"])
+        self.fake_claude()
+        account_id = self.state(self.begin(provider="claude", label="team"), "ready")["account_id"]
+        self.state(self.begin(account_id=account_id), "ready")
+        self.fake_gemini()
+        for update in (dict(provider="gemini", label="other"), dict(account_id="app-other")):
+            login = self.begin(**update)
+            self.state(login, "waiting")
+            self.post("signin/code", id=login, code=self.code)
+            self.state(login, "ready")
+        queue = server.queue_path().read_text()
+        self.assertNotIn(self.secret, queue)
+        self.assertNotIn("private-gemini-token", queue)
+        (self.app / "tokens/app-team.token").write_text("sk-ant-oat01-delivery")
+        self.delivery.drain("peer")
+        self.assertEqual([data["action"] for _, data in self.deliveries], ["add", "signin", "add", "signin"])
+        self.assertEqual(self.deliveries[0][1]["token"], "sk-ant-oat01-delivery")
+        self.subprocess.side_effect = None
+        self.subprocess.return_value = subprocess.CompletedProcess([], 0, b'{"ok":true}')
+        self.assertEqual(server.ssh_apply("peer", {"token": self.secret}), {"ok": True})
+        args = self.subprocess.call_args.args[0]
+        self.messages.append(str(args))
+        self.assertEqual(args[:6], ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "peer"])
+        self.assertIn("'X-Widget: 1'", args)
+        self.assertIn("'Content-Type: application/json'", args)
+        self.assertEqual(args[-3:], ["--data-binary", "@-", "http://127.0.0.1:8737/api/accounts/sync/apply"])
+        self.assertEqual(json.loads(self.subprocess.call_args.kwargs["input"]), {"token": self.secret})
+
+    def test_signin_and_sync_diagnostics_never_echo_cli_or_credentials(self):
+        self.fake("claude", "print(" + repr(self.secret) + ")\nsys.exit(1)\n")
+        self.state(self.begin(provider="claude", label="team"), "failed")
+        self.failure("sync/apply", provider="claude", action="add", token=self.secret, label=self.secret)
+        self.failure("signin", account_id=self.secret)
+        self.failure("signin/code", id=self.secret, code=self.code)
+        self.failure("sync/hosts", hosts=[self.secret])
+        self.fake_claude()
+        error = HTTPError(server.MESSAGES_URL, 401, "Denied", {}, None)
+        self.verify.side_effect = error
+        self.state(self.begin(provider="claude", label="verification"), "failed")
+        error.close()
+        self.assertIn("Unknown sign-in.", "".join(self.messages))
+        self.check_private()
+
+
+    def test_manual_restore_as_only_account_and_inline_comments(self):
+        self.token("primary")
+        self.token("extra")
+        self.envfile.write_text("# first\n"
+                                " export CLAUDE_BRIDGE_ACCOUNTS='primary:~/accounts/primary.token,"
+                                "extra:~/accounts/extra.token'  # routing\n"
+                                'export CLAUDE_BRIDGE_MANUAL_ACCOUNTS="extra,ghost"   # choose\n'
+                                "# last\n")
+        archive = self.post("remove", id="extra")["archive"]
+        self.assertEqual(self.invariant("claude"), ({"primary"}, set()))
+        self.post("remove", id="primary")
+        self.invariant("claude")
+        self.post("restore", archive=archive)
+        self.assertEqual(self.invariant("claude"), ({"extra"}, set()))
+        text = self.envfile.read_text()
+        self.assertIn(" export CLAUDE_BRIDGE_ACCOUNTS='extra:~/accounts/extra.token'", text)
+        for line in ("# first", "  # routing", "   # choose", "# last"):
+            self.assertEqual(text.splitlines().count(line), 1)
+
+    def test_restore_codex_default_home_and_untouched_chosen_folder(self):
+        base = self.home / ".codex"
+        base.mkdir()
+        self.codex_env.write_text("CODEX_BRIDGE_ACCOUNTS=main:~/.codex\n")
+        other = self.home / "chosen folder"
+        other.mkdir()
+        (other / "auth.json").write_text("private-codex-token")
+        self.post("add", provider="codex", label="Other Work", home=str(other))
+        self.assertEqual(self.invariant("codex")[1], {"Other-Work"})
+        self.post("remove", id="codex-Other-Work")
+        self.assertEqual((other / "auth.json").read_text(), "private-codex-token")
+        archive = self.post("remove", id="codex-main")["archive"]
+        self.invariant("codex")
+        self.assertFalse(server.account_registry()[0]["removable"])
+        self.post("restore", archive=archive)
+        self.assertEqual(self.invariant("codex"), ({"main"}, set()))
+
+    def test_removed_codex_name_can_be_added_again(self):
+        self.fake_codex_signin()
+        first = self.state(self.begin(provider="codex", label="again"), "ready")["account_id"]
+        self.post("remove", id=first)
+        self.fake_codex_signin("new@example.invalid")
+        ready = self.state(self.begin(provider="codex", label="again"), "ready")
+        self.assertEqual(ready["email"], "new@example.invalid")
+        # The removed login is set aside, never deleted.
+        self.assertEqual(len(list((self.app / "previous").glob("*/auth.json"))), 1)
+
+    def test_signin_cancellation_during_verification_cannot_save(self):
+        self.fake_claude()
+        entered, release = threading.Event(), threading.Event()
+
+        def verify(*args, **kwargs):
+            self.assertFalse(server._app_accounts_lock.locked())
+            self.assertFalse(server._signin_lock.locked())
+            entered.set()
+            self.assertTrue(release.wait(4))
+            return Response()
+        self.verify.side_effect = verify
+        login = self.begin(provider="claude", label="work")
+        try:
+            self.assertTrue(entered.wait(4))
+            self.post("signin/cancel", id=login)
+            self.state(login, "cancelled")
+        finally:
+            release.set()
+        server.signin_session(login).thread.join(3)
+        self.assertEqual(server.file_accounts(), [])
+
+    def test_sync_offline_label_reuse_keeps_original_archive(self):
+        self.post("sync/hosts", hosts=["peer"])
+        self.post("add", provider="claude", label="team", token=self.secret)
+        self.post("remove", id="app-team")
+        self.post("add", provider="claude", label="team", token="sk-ant-oat01-next")
+        self.delivery.drain("peer")
+        self.assertEqual([change.get("token") for _, change in self.deliveries],
+                         [self.secret, None, "sk-ant-oat01-next"])
+        self.assertTrue(all("archive" not in payload for _, payload in self.deliveries))
+
+    def test_sync_background_hosts_progress_independently(self):
+        self.post("sync/hosts", hosts=["first", "second"])
+        waiting, release, finished = threading.Event(), threading.Event(), threading.Event()
+        workers = []
+        def transport(host, payload):
+            workers.append(threading.current_thread())
+            if host == "first":
+                waiting.set()
+                self.assertTrue(release.wait(4))
+            else:
+                finished.set()
+            return {"ok": True}
+        self.delivery.transport = transport
+        self.schedule.side_effect = server.SyncDelivery.start.__get__(self.delivery)
+        try:
+            self.post("add", provider="claude", label="team", token=self.secret)
+            self.assertTrue(waiting.wait(4))
+            self.assertTrue(finished.wait(4))
+            self.assertEqual(self.get("setup")["sync"]["hosts"][0]["pending"], 1)
+        finally:
+            release.set()
+            for worker in workers:
+                worker.join(4)
+                self.assertFalse(worker.is_alive())
+        self.assertEqual([row["pending"] for row in self.get("setup")["sync"]["hosts"]], [0, 0])
 
 
 class CreditsTests(unittest.TestCase):
@@ -1945,6 +2773,22 @@ class CreditsTests(unittest.TestCase):
         for path, update in operations:
             self.assertEqual(self.post_json(path, update), (409, {"ok": False, "error": "config offline"}))
             self.assertFalse(self.config.exists())
+
+    def test_mac_without_shared_folder_keeps_its_own_credit_list(self):
+        shared = self.home / "Dropbox/Macbook Pro/Happlen/agents/infra/fleet/api-credits"
+        update = {"type": "openai", "label": "Widget", "balance": 10}
+        with patch.dict(os.environ):
+            os.environ.pop("CREDITS_CONFIG")
+            os.environ["CLAUDE_USAGE_APP_DIR"] = str(self.home / "app")
+            self.assertEqual(server.fetch_credits()["providers"], [])
+            self.assertEqual(self.post_json("/api/credits/providers", update)[0], 200)
+            identifier = server.fetch_credits()["providers"][0]["id"]
+            self.assertEqual((self.home / "app/credits.json").stat().st_mode & 0o777, 0o600)
+            self.assertEqual(self.post_json("/api/credits/providers/archive", {"id": identifier})[0], 200)
+            self.assertEqual(self.post_json("/api/credits/providers/restore", {"id": identifier})[0], 200)
+            shared.mkdir(parents=True)
+            self.assertEqual(self.post_json("/api/credits/providers", update),
+                             (409, {"ok": False, "error": "config offline"}))
 
     def test_provider_mutations_bad_config_or_failed_replace_preserve_original(self):
         operations = (("/api/credits/providers", {"type": "openai", "label": "Widget", "balance": 10}),
@@ -3521,6 +4365,15 @@ class CreditsTests(unittest.TestCase):
                           server.anthropic_credit_spend(ledger, self.now))
             self.assertIsNone(result)
         self.urlopen.assert_not_called()
+
+
+class StopGroupTests(unittest.TestCase):
+    def test_stops_a_child_that_already_exited(self):
+        # Unreaped, its group answers killpg with EPERM on macOS.
+        process = subprocess.Popen(["/usr/bin/true"], start_new_session=True)
+        os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOWAIT) if hasattr(os, "waitid") else time.sleep(0.5)
+        server.stop_group(process)
+        self.assertEqual(process.returncode, 0)
 
 
 if __name__ == "__main__":

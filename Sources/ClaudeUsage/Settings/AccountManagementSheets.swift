@@ -2,7 +2,21 @@ import Cocoa
 import SwiftUI
 import UsageKit
 
-enum AccountSheet: String, Identifiable {
+enum AccountSheet: Identifiable {
+    case add(Provider), repair(UsageAccount), thisMac, credit, hosts, sample(String)
+    var id: String {
+        switch self {
+        case .add(let provider): "add:" + provider.rawValue
+        case .repair(let account): "repair:" + account.id
+        case .thisMac: "thisMac"
+        case .credit: "credit"
+        case .hosts: "hosts"
+        case .sample(let route): route
+        }
+    }
+}
+
+enum AccountKind: String, Identifiable {
     case claude, codex, gemini, credit
     var id: String { rawValue }
 
@@ -24,12 +38,12 @@ enum AccountSheet: String, Identifiable {
     }
 }
 
-/// Type selection happens in the Add Account menu; each sheet only asks for
-/// that provider's details. Draft validation and wire formats live in UsageKit.
+/// The credit editor and the optional token or folder alternatives.
 @MainActor
 struct AccountManagementSheet: View {
-    let kind: AccountSheet
+    let kind: AccountKind
     let model: AppModel
+    let back: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
     @State private var account: AccountDraft
     @State private var credit: CreditProviderDraft
@@ -40,10 +54,12 @@ struct AccountManagementSheet: View {
     @State private var serverError: String?
     @FocusState private var labelFocused: Bool
 
-    init(kind: AccountSheet, model: AppModel) {
+    init(kind: AccountKind, model: AppModel, name: String = "", back: (() -> Void)? = nil) {
         self.kind = kind
         self.model = model
+        self.back = back
         var account = AccountDraft(provider: kind.provider)
+        account.label = name
         var credit = CreditProviderDraft()
         if model.isQA {
             account.label = "work"
@@ -64,9 +80,16 @@ struct AccountManagementSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: kind == .credit ? 0 : 12) {
-            Text(verbatim: kind.title).font(.body)
-                .padding(.horizontal, kind == .credit ? 20 : 0)
-                .padding(.top, kind == .credit ? 16 : 0)
+            HStack {
+                if let back {
+                    Button("Back", systemImage: "chevron.left", action: back)
+                        .buttonStyle(.plain).disabled(saving || creationCompleted)
+                    Spacer()
+                }
+                Text(verbatim: kind.title).font(.body)
+            }
+            .padding(.horizontal, kind == .credit ? 20 : 0)
+            .padding(.top, kind == .credit ? 16 : 0)
             if kind == .credit {
                 SettingsForm { creditFields }
                     .textFieldStyle(.roundedBorder)
@@ -96,7 +119,7 @@ struct AccountManagementSheet: View {
             .padding(.bottom, kind == .credit ? 16 : 0)
         }
         .padding(kind == .credit ? 0 : 20)
-        .frame(width: kind == .credit ? 520 : 460)
+        .frame(width: kind == .credit && back == nil ? 520 : 460)
         .interactiveDismissDisabled(saving)
         .onAppear { labelFocused = true }
     }
@@ -137,29 +160,29 @@ struct AccountManagementSheet: View {
     @ViewBuilder private var creditFields: some View {
         Section {
             VStack(spacing: 2) {
-                SettingsControl(title: "Provider", controlWidth: 240) {
+                SettingsControl(title: "Provider", controlWidth: back == nil ? 240 : 206) {
                     Picker("Provider", selection: $credit.type) {
                         Text("OpenAI").tag(CreditProviderType.openai)
                         Text("Anthropic").tag(CreditProviderType.anthropic)
                     }.labelsHidden()
                         .onChange(of: credit.type) { _, type in credit.consoleURL = type.consoleURL }
                 }
-                SettingsControl(title: "Label", controlWidth: 240) {
+                SettingsControl(title: "Label", controlWidth: back == nil ? 240 : 206) {
                     TextField("Label", text: $credit.label).labelsHidden().focused($labelFocused)
                 }
                 validation(.label, show: !credit.label.isEmpty)
-                SettingsControl(title: "Organization (optional)", controlWidth: 240) {
+                SettingsControl(title: "Organization (optional)", controlWidth: back == nil ? 240 : 206) {
                     TextField("Organization (optional)", text: $credit.org).labelsHidden()
                 }
             }.disabled(creationCompleted)
         }
         Section {
             VStack(spacing: 2) {
-                SettingsControl(title: "Available balance (USD)", controlWidth: 240) {
+                SettingsControl(title: "Available balance (USD)", controlWidth: back == nil ? 240 : 206) {
                     TextField("Available balance (USD)", text: $credit.balance).labelsHidden()
                 }
                 validation(.balance, show: !credit.balance.isEmpty)
-                SettingsControl(title: "Expires", controlWidth: 240) {
+                SettingsControl(title: "Expires", controlWidth: back == nil ? 240 : 206) {
                     HStack(spacing: 8) {
                         Toggle("Expires", isOn: Binding(get: { credit.expires != nil }, set: {
                             credit.expires = $0 ? CreditProviderDraft.defaultExpiry() : nil
@@ -176,12 +199,12 @@ struct AccountManagementSheet: View {
                     }
                 }
                 validation(.expires, show: true)
-                SettingsControl(title: "Renews monthly", controlWidth: 240) {
+                SettingsControl(title: "Renews monthly", controlWidth: back == nil ? 240 : 206) {
                     Toggle("Renews monthly", isOn: $credit.renewsMonthly).labelsHidden()
                         .frame(maxWidth: .infinity, alignment: .leading).disabled(credit.expires == nil)
                 }
                 if credit.renewsMonthly {
-                    SettingsControl(title: "Monthly amount (USD)", controlWidth: 240) {
+                    SettingsControl(title: "Monthly amount (USD)", controlWidth: back == nil ? 240 : 206) {
                         TextField("Monthly amount (USD)", text: $credit.monthlyAmount).labelsHidden()
                     }
                     validation(.monthlyAmount, show: true)
@@ -190,11 +213,11 @@ struct AccountManagementSheet: View {
         }
         Section {
             VStack(spacing: 2) {
-                SettingsControl(title: "Billing console URL", controlWidth: 240) {
+                SettingsControl(title: "Billing console URL", controlWidth: back == nil ? 240 : 206) {
                     MiddleTruncatingTextField(text: $credit.consoleURL, title: String(localized: "Billing console URL"))
                 }.disabled(creationCompleted)
                 validation(.consoleURL, show: true)
-                SettingsControl(title: "Admin API key (optional)", controlWidth: 240) {
+                SettingsControl(title: "Admin API key (optional)", controlWidth: back == nil ? 240 : 206) {
                     SecureField("Admin API key (optional)", text: $adminKey).labelsHidden()
                 }
             }
@@ -211,7 +234,7 @@ struct AccountManagementSheet: View {
     }
 
     private func chooseFolder() {
-        guard let window = NSApp.keyWindow else { return }
+        guard !model.isQA, let window = NSApp.keyWindow else { return }
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
         panel.canChooseDirectories = true

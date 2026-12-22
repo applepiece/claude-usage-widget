@@ -171,7 +171,7 @@ public struct UsageAccount: Decodable, Sendable {
     public var limits: [LimitInfo]?
     public private(set) var rawState: String
     public var state: AccountState {
-        get { AccountState(rawValue: rawState) ?? .error }
+        get { rawState == "signed_out" ? .tokenRejected : AccountState(rawValue: rawState) ?? .error }
         set { rawState = newValue.rawValue }
     }
     public var fetchedAt: Double?
@@ -181,6 +181,7 @@ public struct UsageAccount: Decodable, Sendable {
     public var quotaSource: String?
     public var removable: Bool
     public var origin: String
+    public var useMode: AccountUse?
 
     public init(id: String, label: String, email: String? = nil, plan: String? = nil,
                 source: String = "token", machineLogin: Bool = false,
@@ -188,7 +189,7 @@ public struct UsageAccount: Decodable, Sendable {
                 limits: [LimitInfo]? = nil, state: AccountState = .ok,
                 fetchedAt: Double? = nil, expiresAt: String? = nil,
                 provider: Provider = .claude, asOf: Double? = nil, quotaSource: String? = nil,
-                removable: Bool = false, origin: String = "envoy") {
+                removable: Bool = false, origin: String = "envoy", useMode: AccountUse? = nil) {
         self.id = id
         self.label = label
         self.email = email
@@ -206,10 +207,12 @@ public struct UsageAccount: Decodable, Sendable {
         self.quotaSource = quotaSource
         self.removable = removable
         self.origin = origin
+        self.useMode = useMode
     }
 
     enum CodingKeys: String, CodingKey {
         case id, label, email, plan, source, limits, state, provider, removable, origin
+        case useMode = "use_mode"
         case machineLogin = "machine_login"
         case fiveHour = "five_hour"
         case sevenDay = "seven_day"
@@ -237,6 +240,7 @@ public struct UsageAccount: Decodable, Sendable {
         asOf = try values.decodeIfPresent(Double.self, forKey: .asOf)
         quotaSource = try values.decodeIfPresent(String.self, forKey: .quotaSource)
         removable = try values.decodeIfPresent(Bool.self, forKey: .removable) ?? false
+        useMode = try values.decodeIfPresent(AccountUse.self, forKey: .useMode)
         origin = try values.decodeIfPresent(String.self, forKey: .origin) ?? "envoy"
     }
 

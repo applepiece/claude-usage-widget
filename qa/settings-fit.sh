@@ -27,7 +27,9 @@ mkdir -p "$PWD/.build/settings-fit"
 output="$(mktemp -d "$PWD/.build/settings-fit/$language-XXXXXX")"
 echo "Snapshots and logs: $output"
 routes="$(python3 qa/settings-fit.py --routes)"
+# Each launch is isolated, so both appearances can run side by side.
 for appearance in light dark; do
+  (
   for route in $routes; do
     stem="$output/$route-$appearance"
     if ! CLAUDE_USAGE_QA_SNAPSHOT="$stem.png" "$app_executable" \
@@ -36,5 +38,7 @@ for appearance in light dark; do
       echo "$appearance/$route: QA executable failed; see $stem.log" >&2
     fi
   done
+  ) &
 done
+wait
 exec python3 qa/settings-fit.py "$output"

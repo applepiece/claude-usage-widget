@@ -462,14 +462,19 @@ public struct CreditsMenuPresentation: Sendable {
 
     public init(providers: [CreditProvider], display: CreditsDisplay, updatedAt: Date?, now: Date,
                 checker: CreditChecker? = nil, warnDays: Int = 7,
-                locale: Locale = .current, timeZone: TimeZone = .current) {
+                locale: Locale = .current, timeZone: TimeZone = .current,
+                bundle: LocalizedStringResource.BundleDescription = .main) {
+        func localized(_ value: String.LocalizationValue) -> String {
+            String(localized: LocalizedStringResource(value, locale: locale, bundle: bundle))
+        }
         self.display = providers.isEmpty ? .off : display
         let healthy = providers.filter(\.hasBalance)
         totalRemaining = healthy.reduce(0) { $0 + max(0, $1.remaining ?? 0) }
         let total = healthy.isEmpty ? "—" :
-            CreditFormatting.amountLeft(totalRemaining, partial: healthy.contains { $0.spendSource == .ledgerPartial }, locale: locale)
+            CreditFormatting.amountLeft(totalRemaining, partial: healthy.contains { $0.spendSource == .ledgerPartial },
+                                        locale: locale, bundle: bundle)
         let unavailable = providers.count - healthy.count
-        totalAmount = total + (unavailable > 0 ? String(localized: " · \(unavailable) unavailable", locale: locale) : "")
+        totalAmount = total + (unavailable > 0 ? localized(" · \(unavailable) unavailable") : "")
         rows = self.display == .off ? [] : providers.map {
             CreditRowPresentation($0, updatedAt: updatedAt, now: now, checker: checker,
                                   warnDays: warnDays, locale: locale, timeZone: timeZone)
@@ -490,15 +495,15 @@ public struct CreditsMenuPresentation: Sendable {
             case let .expiry(days, amount):
                 let value = CreditFormatting.amount(amount, partial: urgent.provider.spendSource == .ledgerPartial)
                 switch days {
-                case 0: text = String(localized: "\(urgent.shortLabel): \(value) expires today", locale: locale)
-                case 1: text = String(localized: "\(urgent.shortLabel): \(value) expires tomorrow", locale: locale)
-                default: text = String(localized: "\(urgent.shortLabel): \(value) expires in \(days) days", locale: locale)
+                case 0: text = localized("\(urgent.shortLabel): \(value) expires today")
+                case 1: text = localized("\(urgent.shortLabel): \(value) expires tomorrow")
+                default: text = localized("\(urgent.shortLabel): \(value) expires in \(days) days")
                 }
             case let .lowBalance(percent):
-                text = String(localized: "\(urgent.shortLabel): \(percent)% left", locale: locale)
+                text = localized("\(urgent.shortLabel): \(percent)% left")
             }
             let more = warnings.count - 1
-            warning = more > 0 ? text + String(localized: " · +\(more) more", locale: locale) : text
+            warning = more > 0 ? text + localized(" · +\(more) more") : text
         } else {
             warning = nil
         }
@@ -552,9 +557,10 @@ public enum CreditFormatting {
         return url
     }
 
-    public static func amountLeft(_ remaining: Double, partial: Bool = false, locale: Locale = .current) -> String {
+    public static func amountLeft(_ remaining: Double, partial: Bool = false, locale: Locale = .current,
+                                  bundle: LocalizedStringResource.BundleDescription = .main) -> String {
         let value = amount(remaining, partial: partial)
-        return String(localized: "\(value) left", locale: locale)
+        return String(localized: LocalizedStringResource("\(value) left", locale: locale, bundle: bundle))
     }
 
     public static func subtitle(granted: Double, expiry: CreditExpiry?, locale: Locale = .current,

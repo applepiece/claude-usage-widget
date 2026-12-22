@@ -10,6 +10,11 @@ struct QAOptions {
     var defaults: [(String, String)] = []
     var quitAfter: TimeInterval = 20
 
+    @MainActor var requestedAppearance: NSAppearance? {
+        guard enabled, let appearance else { return nil }
+        return NSAppearance(named: appearance == "dark" ? .darkAqua : .aqua)
+    }
+
     init(arguments: [String] = []) {
         enabled = arguments.contains("--qa")
         guard enabled else { return }
@@ -52,19 +57,62 @@ struct QAOptions {
         }
     }
 
+    static let accountSheets = ["add-account", "signin-waiting", "signin-code", "signin-duplicate",
+                                "signin-ready", "signin-failed", "remove-account", "other-macs"]
+
+    var accountSetup: AccountSetup {
+        let sync = ["settings-accounts-sync", "remove-account", "other-macs"].contains(open)
+        let hosts = sync ? """
+        [{"host":"sample-a.invalid","pending":0,"error":null},
+         {"host":"sample-b.invalid","pending":2,"error":"\(String(localized: "Mac is offline."))"}]
+        """ : "[]"
+        return try! JSONDecoder().decode(AccountSetup.self, from: Data("""
+        {"providers":{"claude":{"available":true,"store":"envoy"},"codex":{"available":true,"store":"envoy"},
+                      "gemini":{"available":true,"store":"envoy"}},"sync":{"hosts":\(hosts)}}
+        """.utf8))
+    }
+
+    static func signInSample(_ route: String, provider: Provider = .claude, label: String = "team") -> SignIn {
+        let state: String
+        switch route {
+        case "signin-duplicate": state = "duplicate"
+        case "signin-ready": state = "ready"
+        case "signin-failed": state = "failed"
+        default: state = "waiting"
+        }
+        let product = route == "signin-code" ? Provider.gemini : provider
+        var fields: [String: Any] = [
+            "id": "sample", "provider": product.rawValue, "label": label, "state": state,
+            "url": "https://example.invalid/sample", "manual_url": "https://example.invalid/manual",
+            "needs_code": product == .gemini, "organization_new": state == "ready" && product == .claude,
+            "account_id": label, "same_as": state == "duplicate" ? ["personal"] : []
+        ]
+        if state == "failed" { fields["error"] = String(localized: "That is a different account from before.") }
+        if state == "ready" && product == .claude { fields["expires_at"] = "2027-12-22T00:00:00Z" }
+        if state == "ready" && product == .codex {
+            fields["email"] = "sample@example.invalid"
+            fields["plan"] = "Pro"
+        }
+        return try! JSONDecoder().decode(SignIn.self, from: JSONSerialization.data(withJSONObject: fields))
+    }
+
     var usesAccountFixtures: Bool {
-        ["settings-accounts", "settings-accounts-hidden", "settings-accounts-selected",
+        Self.accountSheets.contains(open ?? "") || ["settings-accounts-sync", "settings-accounts", "settings-accounts-hidden", "settings-accounts-selected",
          "api-credit-remove-alert", "add-api-credit", "add-account-claude", "add-account-codex",
          "add-account-gemini", "add-credit", "account-shortname"].contains(open ?? "")
     }
 
     @MainActor func accounts() -> [UsageAccount] {
         var accounts = sampleAccounts()
+        let manualIDs: Set<String> = ["team", "codex-personal"]
+        for index in accounts.indices {
+            if accounts[index].machineLogin { accounts[index].origin = "this_mac" }
+            else {
+                accounts[index].removable = true
+                accounts[index].useMode = manualIDs.contains(accounts[index].id) ? .manual : .automatic
+            }
+        }
         if usesAccountFixtures {
-            accounts[0].origin = "this_mac"
-            accounts[1].origin = "envoy"
-            accounts[3].origin = "app"
-            accounts[3].removable = true
             accounts.append(UsageAccount(id: "hidden-sample", label: "sample-hidden",
                                          email: "hidden@example.com", provider: .claude, origin: "envoy"))
         }
@@ -126,7 +174,7 @@ extension AppDelegate {
             case "settings-general": tab = .general
             case "settings-menubar": tab = .menuBar
             case "settings-layout": tab = .layout
-            case "settings-accounts", "settings-accounts-hidden", "settings-accounts-selected", "api-credit-remove-alert", "add-api-credit", "add-account-claude", "add-account-codex", "add-account-gemini", "add-credit", "account-shortname": tab = .accounts
+            case _ where qa.usesAccountFixtures: tab = .accounts
             case "settings-claude-apps", "settings-claude-apps-empty", "add-claude-app", "edit-claude-app", "add-claude-app-progress", "claude-app-permissions": tab = .claudeApps
             case "settings-about": tab = .about
             default: return
@@ -136,9 +184,12 @@ extension AppDelegate {
             model.qaSelectedAccountID = kind == "settings-accounts-selected" ? model.visibleAccounts.dropFirst().first?.id : nil
             showSettings(tab: tab)
             if kind == "api-credit-remove-alert" { model.removingCredit = model.credits.last }
-            if kind == "add-account-claude" { model.accountSheet = .claude }
-            if kind == "add-account-codex" { model.accountSheet = .codex }
-            if kind == "add-account-gemini" { model.accountSheet = .gemini }
+            if ["add-account", "add-account-claude"].contains(kind) { model.accountSheet = .add(.claude) }
+            if kind == "add-account-codex" { model.accountSheet = .add(.codex) }
+            if kind == "add-account-gemini" { model.accountSheet = .add(.gemini) }
+            if kind.hasPrefix("signin-") { model.accountSheet = .sample(kind) }
+            if kind == "other-macs" { model.accountSheet = .hosts }
+            if kind == "remove-account" { model.removal = model.visibleAccounts.first { $0.id == "team" } }
             if kind == "add-credit" || kind == "add-api-credit" { model.accountSheet = .credit }
             if ["add-claude-app", "add-claude-app-progress"].contains(kind) { model.claudeApps.showAddSheet = true }
             if kind == "edit-claude-app" { model.claudeApps.editing = model.claudeApps.profiles.first }
@@ -153,8 +204,14 @@ extension AppDelegate {
         guard qa.enabled, !qaReadySent, let kind = qa.open else { return }
         let visible: Bool
         switch kind {
-        case "menu": visible = trackingMenu != nil
+        case "menu":
+            visible = trackingMenu != nil
+            if let menu = trackingMenu {
+                let count = menu.items.filter { $0.isEnabled && !$0.isHidden && !$0.isSeparatorItem && !$0.isAlternate }.count
+                FileHandle.standardOutput.write(Data("QA-MENU selectable \(count)\n".utf8))
+            }
         case "credits-card", "credits-update", "account-shortname": visible = qaWindow?.isVisible == true
+        case _ where QAOptions.accountSheets.contains(kind): visible = settingsController?.window?.attachedSheet?.isVisible == true
         case "add-account-claude", "add-account-codex", "add-account-gemini", "add-credit", "add-api-credit", "api-credit-remove-alert", "add-claude-app", "edit-claude-app", "add-claude-app-progress", "claude-app-permissions": visible = settingsController?.window?.attachedSheet?.isVisible == true
         default: visible = settingsController?.window?.isVisible == true
         }
