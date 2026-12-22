@@ -28,7 +28,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs, urlencode
 
-SERVER_VERSION = "3.8.0"
+SERVER_VERSION = "3.8.1"
 PORT = 8737
 SERVICE = "Claude Code-credentials"
 CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
@@ -727,6 +727,7 @@ def account_registry():
     env = Path(os.environ.get("CLAUDE_USAGE_BRIDGE_ENV",
                              "~/.config/claude-bridge/env")).expanduser()
     order = []
+    display = []
     try:
         for line in env.read_text().splitlines():
             line = line.strip()
@@ -735,6 +736,10 @@ def account_registry():
             if line.startswith("CLAUDE_BRIDGE_ACCOUNTS="):
                 value = line.split("=", 1)[1].strip().strip("\"'")
                 order = [entry.split(":", 1)[0] for entry in value.split(",")]
+            # Display order only; CLAUDE_BRIDGE_ACCOUNTS stays the bridge's routing order.
+            elif line.startswith("CLAUDE_USAGE_ACCOUNT_ORDER="):
+                value = line.split("=", 1)[1].strip().strip("\"'")
+                display = [label.strip() for label in value.split(",") if label.strip()]
     except (OSError, UnicodeError):
         pass
     accounts = []
@@ -763,6 +768,7 @@ def account_registry():
             "org_uuid": public_text(metadata.get("org_uuid")),
             "source": "token", "machine_login": False, "_token": token,
         })
+    order = display + order
     ranks = {label: index for index, label in reversed(list(enumerate(order)))}
     accounts.sort(key=lambda a: (ranks.get(a["id"], len(order)), a["id"]))
 
@@ -1730,7 +1736,7 @@ def credit_provider(provider, provider_type, data, anchor_at, grants, extra, led
     if provider_type == "anthropic" and not manual:
         account = data.get("ledger_account", "anthropic")
         row["account"] = {"anthropic": "kkpk", "anthropic-pho": "pho",
-                          "anthropic-mahidol": "mahidol"}.get(account, account)
+                          "anthropic-mahidol": "mahidol", "anthropic-reru": "reru"}.get(account, account)
         row["anchor_balance"] = data["anchor"]["promo_remaining"]
         row["spent_by_tool"] = spent_by_tool
     else:
