@@ -11,10 +11,10 @@ for appearance in light dark; do
     else
         "$qa_app" --preview-menu "$qa_output/preview-$appearance.png"
     fi
-    for state in normal stale rejected single limits error signedout refreshing; do
+    for state in normal stale rejected single limits error signedout refreshing no-claude long-names past-reset; do
         qa_log="$qa_output/$state-$appearance.log"
         "$qa_app" --qa --qa-state "$state" --qa-appearance "$appearance" \
-            --qa-open menu --qa-defaults secondaryAccount=codex-pro --qa-quit-after 8 > "$qa_log" 2>&1 &
+            --qa-open menu --qa-defaults secondaryAccount=codex-work --qa-quit-after 8 > "$qa_log" 2>&1 &
         qa_pid=$!
         qa_ready=false
         for ((attempt=0; attempt<60; attempt++)); do

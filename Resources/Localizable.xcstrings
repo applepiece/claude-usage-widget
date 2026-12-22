@@ -1,17 +1,6 @@
 {
   "sourceLanguage": "en",
   "strings": {
-    " · Limit reached": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": " · Limit reached"
-          }
-        }
-      }
-    },
     "%@ left": {
       "extractionState": "manual",
       "localizations": {
@@ -133,6 +122,12 @@
       "extractionState": "manual",
       "localizations": {
         "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld%%"
+          }
+        },
+        "th": {
           "stringUnit": {
             "state": "translated",
             "value": "%lld%%"
@@ -1478,6 +1473,12 @@
             "state": "translated",
             "value": "Not reported for this plan"
           }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "แพ็กเกจนี้ไม่แสดงข้อมูล"
+          }
         }
       }
     },
@@ -1505,6 +1506,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Not started"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ยังไม่เริ่มนับ"
           }
         }
       }
@@ -1876,6 +1883,12 @@
             "state": "translated",
             "value": "Reset time unavailable"
           }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ไม่ทราบเวลารีเซ็ต"
+          }
         }
       }
     },
@@ -1886,6 +1899,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Resets %@"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "รีเซ็ต %@"
           }
         }
       }
@@ -1898,6 +1917,12 @@
             "state": "translated",
             "value": "Resets in %@"
           }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "รีเซ็ตใน %@"
+          }
         }
       }
     },
@@ -1908,6 +1933,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Resets in under a minute"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "รีเซ็ตในอีกไม่ถึง 1 นาที"
           }
         }
       }
@@ -2357,17 +2388,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Sign-in expired"
-          }
-        }
-      }
-    },
-    "Sign-in expired · renew in Settings": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sign-in expired · renew in Settings"
           }
         }
       }
@@ -5389,23 +5409,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "อัปเดตพร้อมแล้ว · จะใช้เมื่อคุณออกจากแอป"
-          }
-        }
-      }
-    },
-    "Usage bars": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Usage bars"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "แถบการใช้งาน"
           }
         }
       }
@@ -8810,108 +8813,6 @@
         }
       }
     },
-    "%@: %@ expires today": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@: %@ expires today"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@: %@ หมดอายุวันนี้"
-          }
-        }
-      }
-    },
-    "%@: %@ expires tomorrow": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@: %@ expires tomorrow"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@: %@ หมดอายุพรุ่งนี้"
-          }
-        }
-      }
-    },
-    "%@: %@ expires in %lld days": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@: %@ expires in %lld days"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@: %@ หมดอายุใน %lld วัน"
-          }
-        }
-      }
-    },
-    "%@: %lld%% left": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@: %lld%% left"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@: เหลือ %lld%%"
-          }
-        }
-      }
-    },
-    " · +%lld more": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": " · +%lld more"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": " · อีก %lld รายการ"
-          }
-        }
-      }
-    },
-    " · %lld unavailable": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": " · %lld unavailable"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": " · ดูยอดไม่ได้ %lld บัญชี"
-          }
-        }
-      }
-    },
     "A credential already exists. Choose another name.": {
       "extractionState": "manual",
       "localizations": {
@@ -9826,6 +9727,312 @@
           "stringUnit": {
             "state": "translated",
             "value": "บันทึกรายการเครดิตไม่ได้"
+          }
+        }
+      }
+    },
+    "%lld hours": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld hours"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld ชั่วโมง"
+          }
+        }
+      }
+    },
+    "%lld minutes": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld minutes"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld นาที"
+          }
+        }
+      }
+    },
+    "%lld percent": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld percent"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld เปอร์เซ็นต์"
+          }
+        }
+      }
+    },
+    ", %lld unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": ", %lld unavailable"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": ", ดูยอดไม่ได้ %lld บัญชี"
+          }
+        }
+      }
+    },
+    ", limit reached": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": ", limit reached"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": ", ถึงขีดจำกัดแล้ว"
+          }
+        }
+      }
+    },
+    "1 hour": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 hour"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 ชั่วโมง"
+          }
+        }
+      }
+    },
+    "1 minute": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 minute"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 นาที"
+          }
+        }
+      }
+    },
+    "5 hours": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "5 hours"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "5 ชั่วโมง"
+          }
+        }
+      }
+    },
+    "<1m": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "<1m"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "<1 นาที"
+          }
+        }
+      }
+    },
+    "Expires in %lld days": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expires in %lld days"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "หมดอายุใน %lld วัน"
+          }
+        }
+      }
+    },
+    "Expires today": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expires today"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "หมดอายุวันนี้"
+          }
+        }
+      }
+    },
+    "Expires tomorrow": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expires tomorrow"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "หมดอายุพรุ่งนี้"
+          }
+        }
+      }
+    },
+    "Limit reached": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Limit reached"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ถึงขีดจำกัดแล้ว"
+          }
+        }
+      }
+    },
+    "Reset time passed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reset time passed"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เลยเวลารีเซ็ตแล้ว"
+          }
+        }
+      }
+    },
+    "Running low": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Running low"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ใกล้หมด"
+          }
+        }
+      }
+    },
+    "Sign-in expired. Click the account to renew.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign-in expired. Click the account to renew."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "หมดอายุแล้ว กดชื่อบัญชีเพื่อเข้าใช้อีกครั้ง"
+          }
+        }
+      }
+    },
+    "Signed out. Click the account to sign in.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Signed out. Click the account to sign in."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ออกจากระบบแล้ว กดชื่อบัญชีเพื่อเข้าใช้อีกครั้ง"
+          }
+        }
+      }
+    },
+    "Used up": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Used up"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ใช้หมดแล้ว"
           }
         }
       }

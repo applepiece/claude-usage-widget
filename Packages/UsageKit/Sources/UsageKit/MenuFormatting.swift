@@ -40,6 +40,27 @@ public enum MenuFormatting {
         return String(localized: LocalizedStringResource(name, locale: locale, bundle: bundle))
     }
 
+    public static func cardLimits(for account: UsageAccount) -> [LimitInfo] {
+        let limits: [LimitInfo]
+        if let reported = account.limits, !reported.isEmpty { limits = reported }
+        else {
+            limits = [("session", account.fiveHour), ("weekly_all", account.sevenDay)].map { kind, limit in
+                LimitInfo(resetsAt: limit?.resetsAt, kind: kind, percent: limit?.value, status: limit?.status)
+            }
+        }
+        let reported = limits.filter { $0.value != nil }
+        return reported.isEmpty ? limits : reported
+    }
+
+    public static func limitReached(_ limit: LimitInfo) -> Bool {
+        limit.status == "rejected" && (limit.value ?? 0) >= 90
+    }
+
+    public static func fittingResetCaption(full: String, short: String, availableWidth: Double,
+                                           measure: (String) -> Double) -> String {
+        measure(full).rounded(.up) <= availableWidth ? full : short
+    }
+
     public static func resetCaption(value: Double?, reset: Date?, now: Date,
                                     calendar: Calendar = .current, locale: Locale = .current,
                                     timeZone: TimeZone = .current, weekdayLocale: Locale? = nil) -> String {
@@ -47,7 +68,8 @@ public enum MenuFormatting {
         guard let reset else {
             return value == 0 ? String(localized: "Not started") : String(localized: "Reset time unavailable")
         }
-        let remaining = max(0, reset.timeIntervalSince(now))
+        let remaining = reset.timeIntervalSince(now)
+        if remaining <= 0 { return String(localized: "Reset time passed") }
         if remaining < 60 { return String(localized: "Resets in under a minute") }
         let text = shortResetText(value: value, reset: reset, now: now,
                                   calendar: calendar, locale: locale, timeZone: timeZone, weekdayLocale: weekdayLocale)
@@ -58,13 +80,16 @@ public enum MenuFormatting {
                                       calendar: Calendar = .current, locale: Locale = .current,
                                       timeZone: TimeZone = .current, weekdayLocale: Locale? = nil) -> String {
         guard value != nil, let reset else { return "" }
-        let remaining = max(0, reset.timeIntervalSince(now))
-        if remaining < 60 { return "<1m" }
+        let remaining = reset.timeIntervalSince(now)
+        if remaining <= 0 { return String(localized: "Reset time passed") }
+        if remaining < 60 {
+            return String(localized: LocalizedStringResource("<1m", locale: weekdayLocale ?? locale))
+        }
         var calendar = calendar
         calendar.timeZone = timeZone
         let english = Locale(identifier: "en_" + (locale.region?.identifier ?? "US"))
         if remaining < 86400 {
-            calendar.locale = english
+            calendar.locale = weekdayLocale ?? english
             let formatter = DateComponentsFormatter()
             formatter.calendar = calendar
             formatter.unitsStyle = .abbreviated
@@ -150,13 +175,15 @@ public enum MenuFormatting {
                 let text = shortResetText(value: value, reset: reset, now: now,
                                           calendar: calendar, locale: locale, timeZone: timeZone, weekdayLocale: weekdayLocale)
                 var detail = String(localized: "\(name) \(Int(value.rounded()))%")
-                if let reset, !text.isEmpty {
+                if let reset, reset <= now {
+                    detail += ", " + text
+                } else if let reset, !text.isEmpty {
                     detail += reset.timeIntervalSince(now) < 86400
                         ? String(localized: ", resets in \(text)") : String(localized: ", resets \(text)")
                 } else {
                     detail += value == 0 ? String(localized: ", not started") : String(localized: ", reset time unavailable")
                 }
-                if limit?.status == "rejected" { detail += String(localized: ", limit reached") }
+                if let limit, limitReached(limit) { detail += String(localized: ", limit reached") }
                 parts.append(detail)
             }
             if account.state == .stale {
@@ -164,7 +191,7 @@ public enum MenuFormatting {
                 parts.append(updated(since: timestamp(account), now: now))
             }
         }
-        return parts.joined(separator: " · ")
+        return parts.joined(separator: ", ")
     }
 
     public static func timestamp(_ account: UsageAccount) -> Date? {

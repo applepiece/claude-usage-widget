@@ -485,8 +485,8 @@ class ServerTests(unittest.TestCase):
         self.assertFalse((self.home / "app").exists())
 
     def test_server_version_is_380(self):
-        self.assertEqual(server.SERVER_VERSION, "3.9.0")
-        self.assertEqual(json.loads(self.request("GET", "/api/ping")[1]), {"ok": True, "version": "3.9.0"})
+        self.assertEqual(server.SERVER_VERSION, "3.9.1")
+        self.assertEqual(json.loads(self.request("GET", "/api/ping")[1]), {"ok": True, "version": "3.9.1"})
 
     def probe_response(self, headers=None):
         self.urlopen.side_effect = lambda *a, **k: Response(headers=headers)
@@ -1452,7 +1452,7 @@ def send(value):
     print(json.dumps(value), flush=True)
 initialize = receive()
 assert initialize == {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
-    "clientInfo": {"name": "claude-usage-widget", "version": "3.9.0"}}}
+    "clientInfo": {"name": "claude-usage-widget", "version": "3.9.1"}}}
 send({"method": "configWarning", "params": {}})
 send({"id": 1, "result": {}})
 assert receive() == {"jsonrpc": "2.0", "method": "initialized"}
@@ -1544,7 +1544,7 @@ sys.stdin.read()
         with patch.object(server, "fetch_usage", return_value=usage), patch.object(server, "fetch_account", return_value={"logged_in": False}):
             self.assertEqual(json.loads(self.request("GET", "/api/usage")[1]), usage)
             self.assertEqual(json.loads(self.request("GET", "/api/account")[1]), {"logged_in": False})
-        self.assertEqual(self.request("GET", "/api/ping"), (200, b'{"ok":true,"version":"3.9.0"}'))
+        self.assertEqual(self.request("GET", "/api/ping"), (200, b'{"ok":true,"version":"3.9.1"}'))
         for path in ("/", "/index.html"):
             code, body = self.request("GET", path)
             self.assertEqual(code, 200)

@@ -209,14 +209,22 @@ struct UsageMetricTests {
     }
 
     @Test func columnAndWidgetGeometrySupportOneToThreeBars() {
-        #expect(UsageBarLayout.menuColumnStops(count: 1) == [264])
-        #expect(UsageBarLayout.menuColumnStops(count: 2) == [210, 264])
-        #expect(UsageBarLayout.menuColumnStops(count: 3) == [156, 210, 264])
+        let single = UsageBarLayout.menuColumns(count: 1)
+        let pair = UsageBarLayout.menuColumns(count: 2)
+        let triple = UsageBarLayout.menuColumns(count: 3)
+        #expect(single == Array(pair.suffix(1)))
+        #expect(pair.map(\.barStart) == [122, 200])
+        #expect(pair.map(\.barWidth) == [28, 28])
+        #expect(pair.map(\.numberEnd) == [188, 266])
+        #expect(triple.map(\.barStart) == [95, 155, 215])
+        #expect(triple.map(\.barWidth) == [14, 14, 14])
+        #expect(triple.map(\.numberEnd) == [146, 206, 266])
         #expect([1, 2, 3].map { UsageBarLayout.widgetHeight(count: $0) } == [64, 74, 106])
         #expect(UsageBarLayout.widgetBarOrigins(count: 1) == [32])
         #expect(UsageBarLayout.widgetBarOrigins(count: 2) == [42, 10])
         #expect(UsageBarLayout.widgetBarOrigins(count: 3) == [74, 42, 10])
-        #expect(UsageBarLayout.menuColumnStops(count: 0) == [264])
+        #expect(UsageBarLayout.menuColumns(count: 0) == single)
+        #expect(UsageBarLayout.menuColumns(count: 4) == triple)
         #expect(UsageBarLayout.widgetHeight(count: 4) == 106)
     }
 

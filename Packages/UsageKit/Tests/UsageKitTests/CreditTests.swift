@@ -285,8 +285,8 @@ struct CreditTests {
         #expect(rows[1].warningReason == .lowBalance(percent: 12))
         #expect(rows[2].warningReason == .expiry(days: 2, amount: 28.66))
         let section = CreditsMenuPresentation(providers: providers, display: .providers, updatedAt: now, now: now)
-        #expect(section.totalAmount == "≤$313.60 left")
-        #expect(section.warning == "OpenAI: $28.66 expires in 2 days · +1 more")
+        #expect(section.totalAmount == "≤$313.60")
+        #expect(section.needsAttention)
     }
 
     @Test func qaSamplesIncludeThreeClaudeOrganizationsWithProvenanceAndOpenAI() throws {
@@ -318,8 +318,8 @@ struct CreditTests {
         #expect(rows[2].amount == "$402.77")
         #expect(rows[3].warningReason == .expiry(days: 2, amount: 28.66))
         let section = CreditsMenuPresentation(providers: providers, display: .providers, updatedAt: now, now: now)
-        #expect(section.totalAmount == "≤$716.37 left")
-        #expect(section.warning == "OpenAI: $28.66 expires in 2 days · +1 more")
+        #expect(section.totalAmount == "≤$716.37")
+        #expect(section.needsAttention)
     }
 
     @Test func absentOrUnknownTypeChoosesNeutralGlyphRegardlessOfIdentifier() throws {
@@ -362,15 +362,15 @@ struct CreditTests {
         let now = Date(timeIntervalSince1970: 0)
         let exact = CreditsMenuPresentation(providers: providers, display: .providers, updatedAt: now, now: now)
         #expect(abs(exact.totalRemaining - 489.59) < 0.0001)
-        #expect(exact.totalAmount == "$489.59 left · 2 unavailable")
+        #expect(exact.totalAmount == "$489.59, 2 unavailable")
         #expect(exact.rows.suffix(2).allSatisfy { $0.amount == "—" && $0.fraction == 0 && !$0.warning })
         let partial = provider(granted: 0, remaining: 0, partial: true, expiry: nil)
         let estimated = CreditsMenuPresentation(providers: providers + [partial], display: .providers, updatedAt: now, now: now)
-        #expect(estimated.totalAmount == "≤$489.59 left · 2 unavailable")
+        #expect(estimated.totalAmount == "≤$489.59, 2 unavailable")
         let failedPartial = try JSONDecoder().decode(CreditProvider.self, from: Data(
             #"{"id":"partial","label":"Partial","spend_source":"ledger_partial","error":"unavailable"}"#.utf8))
         let failed = CreditsMenuPresentation(providers: [failedPartial], display: .providers, updatedAt: now, now: now)
-        #expect(failed.totalAmount == "— · 1 unavailable")
+        #expect(failed.totalAmount == "—, 1 unavailable")
     }
 
     @Test func meterVisibilityRequiresHealthyPositiveGrant() throws {
@@ -392,13 +392,13 @@ struct CreditTests {
             #"{"id":"error","label":"Error","spend_source":"ledger_partial","error":"invalid grant"}"#.utf8))
         let healthy = provider(granted: 100, remaining: 10, expiry: nil)
         let some = CreditsMenuPresentation(providers: [healthy, failed], display: .providers, updatedAt: now, now: now)
-        #expect(some.totalAmount == "$10.00 left · 1 unavailable")
+        #expect(some.totalAmount == "$10.00, 1 unavailable")
         let all = CreditsMenuPresentation(providers: [failed, failed], display: .providers, updatedAt: now, now: now)
-        #expect(all.totalAmount == "— · 2 unavailable")
+        #expect(all.totalAmount == "—, 2 unavailable")
         let zero = CreditsMenuPresentation(providers: [provider(remaining: 0, expiry: nil)], display: .total, updatedAt: now, now: now)
-        #expect(zero.totalAmount == "$0.00 left")
+        #expect(zero.totalAmount == "$0.00")
         let upper = CreditsMenuPresentation(providers: [provider(partial: true), failed], display: .total, updatedAt: now, now: now)
-        #expect(upper.totalAmount == "≤$90.08 left · 1 unavailable")
+        #expect(upper.totalAmount == "≤$90.08, 1 unavailable")
     }
 
     @Test func partialExpiryWarningUsesUpperBoundQualifier() throws {
@@ -406,8 +406,8 @@ struct CreditTests {
         let section = CreditsMenuPresentation(providers: [provider(partial: true, expiry: "2026-11-22T12:00:00Z")],
                                               display: .providers, updatedAt: now, now: now, timeZone: TimeZone(secondsFromGMT: 0)!)
         #expect(section.rows.first?.amount == "≤$90.08")
-        #expect(section.totalAmount == "≤$90.08 left")
-        #expect(section.warning == "OpenAI: ≤$28.66 expires tomorrow")
+        #expect(section.totalAmount == "≤$90.08")
+        #expect(section.rows.first?.warningText == "Expires tomorrow")
     }
 
     @Test func billingConsoleRequiresHTTPSAndAHost() {
@@ -445,13 +445,13 @@ struct CreditTests {
         #expect(total.submenuRows.first?.amount == expanded.mainRows.first?.amount)
         #expect(total.submenuRows.first?.detailItems == expanded.mainRows.first?.detailItems)
         #expect(total.totalAmount == expanded.totalAmount)
-        #expect(total.warning == "OpenAI: 12% left")
-        #expect(total.warning == expanded.warning)
+        #expect(total.submenuRows.first?.warningText == "Running low")
+        #expect(total.needsAttention && expanded.needsAttention)
         let off = CreditsMenuPresentation(providers: providers, display: .off, updatedAt: now, now: now)
-        #expect(!off.showsSection && off.mainRows.isEmpty && off.submenuRows.isEmpty && off.warning == nil)
+        #expect(!off.showsSection && off.mainRows.isEmpty && off.submenuRows.isEmpty && !off.needsAttention)
         for mode in CreditsDisplay.allCases {
             let empty = CreditsMenuPresentation(providers: [], display: mode, updatedAt: now, now: now)
-            #expect(!empty.showsSection && empty.rows.isEmpty && empty.warning == nil)
+            #expect(!empty.showsSection && empty.rows.isEmpty && !empty.needsAttention)
         }
     }
 
@@ -623,36 +623,40 @@ struct CreditTests {
     }
 
     @Test func warningTextUsesRelativeExpiryAndLowBalanceForms() throws {
-        let now = try #require(ISO8601DateFormatter().date(from: "2026-11-21T12:00:00Z"))
-        let utc = try #require(TimeZone(secondsFromGMT: 0))
-        for (days, text) in [(0, "today"), (1, "tomorrow"), (7, "in 7 days")] {
-            let expiry = ISO8601DateFormatter().string(from: now.addingTimeInterval(Double(days) * 86400))
-            let section = CreditsMenuPresentation(providers: [provider(expiry: expiry)], display: .providers,
-                                                  updatedAt: now, now: now, locale: Locale(identifier: "en_GB"), timeZone: utc)
-            #expect(section.warning == "OpenAI: $28.66 expires " + text)
+        let now = try #require(parseISO("2026-11-21T12:00:00Z"))
+        for (expiry, text) in [
+            ("2026-11-21", "Expires today"),
+            ("2026-11-22T00:00:00Z", "Expires tomorrow"),
+            ("2026-11-23", "Expires in 2 days"),
+        ] {
+            let row = CreditRowPresentation(provider(expiry: expiry), updatedAt: now, now: now, timeZone: .gmt)
+            #expect(row.warningText == text)
+            #expect(row.accessibilityLabel.contains(text))
         }
-        let low = CreditProvider(id: "sample-b", label: "Claude API · sample-b", remaining: 12, granted: 100,
-                                 anchorAt: "2026-11-21T00:00:00Z", console: "https://example.com")
-        let section = CreditsMenuPresentation(providers: [low], display: .providers, updatedAt: now, now: now)
-        #expect(section.warning == "Claude · sample-b: 12% left")
+        for (balance, grant, text) in [(0.0, 0.0, "Used up"), (-1, 100, "Used up"), (12, 100, "Running low")] {
+            let row = CreditRowPresentation(provider(granted: grant, remaining: balance, expiry: nil), updatedAt: now, now: now)
+            #expect(row.warningText == text)
+            #expect(row.accessibilityLabel.contains(text))
+        }
         let healthy = CreditsMenuPresentation(providers: [provider(expiry: nil)], display: .providers, updatedAt: now, now: now)
-        #expect(healthy.warning == nil)
+        #expect(healthy.rows.first?.warningText == nil)
+        #expect(!healthy.needsAttention)
     }
 
-    @Test func warningChoosesSoonestExpiryThenLowestBalanceAndCountsOtherProviders() throws {
-        let now = try #require(ISO8601DateFormatter().date(from: "2026-11-21T12:00:00Z"))
-        let utc = try #require(TimeZone(secondsFromGMT: 0))
+    @Test func attentionKeepsWarningsWithTheirOwnProviders() throws {
+        let now = try #require(parseISO("2026-11-21T12:00:00Z"))
         let low = provider(granted: 100, remaining: 1, expiry: nil)
         let sooner = provider(expiry: "2026-11-22T12:00:00Z")
         let later = provider(expiry: "2026-11-24T12:00:00Z")
-        for (providers, suffix) in [([later, sooner], " · +1 more"), ([low, later, sooner], " · +2 more")] {
-            let section = CreditsMenuPresentation(providers: providers, display: .providers,
-                                                  updatedAt: now, now: now, timeZone: utc)
-            #expect(section.warning == "OpenAI: $28.66 expires tomorrow" + suffix)
+        for mode in [CreditsDisplay.total, .providers] {
+            let section = CreditsMenuPresentation(providers: [low, later, sooner], display: mode,
+                                                  updatedAt: now, now: now, timeZone: .gmt)
+            #expect(section.needsAttention)
+            #expect(section.rows.compactMap(\.warningText) == [
+                "Running low", "Expires in 3 days", "Expires tomorrow",
+            ])
+            #expect(section.rows.count == 3)
         }
-        let lessUrgent = provider(granted: 100, remaining: 12, expiry: nil)
-        let balances = CreditsMenuPresentation(providers: [lessUrgent, low], display: .total, updatedAt: now, now: now)
-        #expect(balances.warning == "OpenAI: 1% left · +1 more")
     }
 
     @Test func expiryWarningUsesLocalDayAcrossMidnightAndDaylightSaving() throws {

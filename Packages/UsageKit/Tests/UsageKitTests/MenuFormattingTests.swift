@@ -52,12 +52,45 @@ struct MenuFormattingTests {
         #expect(caption(3 * 3600 + 41 * 60) == "Resets in 3h 41m")
         #expect(caption(60) == "Resets in 1m")
         #expect(caption(59) == "Resets in under a minute")
-        #expect(caption(-1) == "Resets in under a minute")
+        #expect(caption(-1) == "Reset time passed")
+        #expect(caption(0) == "Reset time passed")
         #expect(caption(86399) == "Resets in 23h 59m")
         #expect(caption(nil, value: 0) == "Not started")
         #expect(caption(nil) == "Reset time unavailable")
         #expect(caption(3600, value: nil) == "Not reported for this plan")
         #expect(!caption(86400).contains("Resets in"))
+    }
+
+    @Test func cardKeepsReportedLimitsIncludingZero() {
+        var account = UsageAccount(id: "sample", label: "Sample", limits: [
+            LimitInfo(kind: "session"), LimitInfo(kind: "weekly_all", percent: 0),
+        ])
+        #expect(MenuFormatting.cardLimits(for: account).map(\.kind) == ["weekly_all"])
+        #expect(MenuFormatting.cardLimits(for: account).first?.value == 0)
+        account.limits = nil
+        account.fiveHour = LimitInfo(percent: 100, status: "rejected")
+        #expect(MenuFormatting.cardLimits(for: account).map(\.kind) == ["session"])
+        account.fiveHour = nil
+        #expect(MenuFormatting.cardLimits(for: account).map(\.kind) == ["session", "weekly_all"])
+    }
+
+    @Test func onlyRejectedWindowsAtOrAboveThresholdReachTheLimit() {
+        for (value, status, reached) in [
+            (100.0, "rejected", true), (90, "rejected", true), (89.99, "rejected", false),
+            (41, "rejected", false), (100, "allowed", false), (nil, "rejected", false),
+        ] as [(Double?, String, Bool)] {
+            #expect(MenuFormatting.limitReached(LimitInfo(percent: value, status: status)) == reached)
+        }
+    }
+
+    @Test func resetCaptionUsesShortFormWhenSpaceIsTight() {
+        func caption(width: Double) -> String {
+            MenuFormatting.fittingResetCaption(full: "Resets Thu 21:00", short: "Thu 21:00", availableWidth: width) {
+                Double($0.count)
+            }
+        }
+        #expect(caption(width: 16) == "Resets Thu 21:00")
+        #expect(caption(width: 15) == "Thu 21:00")
     }
 
     @Test @MainActor func absoluteResetEnglishClockAndTimeZone() throws {
@@ -124,8 +157,8 @@ struct MenuFormattingTests {
         #expect(short(2 * 3600 + 59 * 60) == "2h 59m")
         #expect(short(60) == "1m")
         #expect(short(59) == "<1m")
-        #expect(short(0) == "<1m")
-        #expect(short(-60) == "<1m")
+        #expect(short(0) == "Reset time passed")
+        #expect(short(-60) == "Reset time passed")
         #expect(short(3600) == "1h")
         #expect(short(86399) == "23h 59m")
         #expect(short(86400) == "Sat 16:20")
@@ -151,6 +184,7 @@ struct MenuFormattingTests {
         #expect(help(3600) == "Resets in 1 hour")
         #expect(help(60) == "Resets in 1 minute")
         #expect(help(59) == "Resets in under a minute")
+        #expect(help(-60) == "Reset time passed")
         #expect(help(nil, value: 0) == "Not started")
         #expect(help(nil) == "Reset time unavailable")
         #expect(help(3600, value: nil) == "Not reported for this plan")
@@ -159,55 +193,57 @@ struct MenuFormattingTests {
     @Test @MainActor func fullAccountTooltip() throws {
         let now = try #require(parseISO("2026-10-23T12:00:00Z"))
         let zone = try #require(TimeZone(secondsFromGMT: 0))
-        var account = UsageAccount(id: "pho", label: "pho", plan: "max",
+        var account = UsageAccount(id: "sample", label: "sample", plan: "max",
                                    fiveHour: LimitInfo(resetsAt: "2026-10-23T14:59:00Z", percent: 15),
                                    sevenDay: LimitInfo(resetsAt: "2026-10-24T16:20:00Z", percent: 82))
         func tooltip(_ account: UsageAccount) -> String {
             MenuFormatting.accountTooltip(account, now: now, calendar: Calendar(identifier: .gregorian),
                                           locale: Locale(identifier: "en_GB"), timeZone: zone)
         }
-        let normal = "pho · Claude Max · Session 15%, resets in 2h 59m · Weekly 82%, resets Sat 16:20"
+        let normal = "sample, Claude Max, Session 15%, resets in 2h 59m, Weekly 82%, resets Sat 16:20"
         #expect(tooltip(account) == normal)
         account.state = .stale
         account.fetchedAt = now.timeIntervalSince1970 - 720
-        #expect(tooltip(account) == normal + " · Stale · Updated 12 min ago")
+        #expect(tooltip(account) == normal + ", Stale, Updated 12 min ago")
         account.fetchedAt = nil
-        #expect(tooltip(account) == normal + " · Stale · Not updated yet")
+        #expect(tooltip(account) == normal + ", Stale, Not updated yet")
         account.state = .ok
         account.provider = .codex
         account.plan = "pro_lite"
         account.fiveHour = LimitInfo(percent: 0)
         account.sevenDay = nil
-        #expect(tooltip(account) == "pho · Codex Pro Lite · Session 0%, not started · Weekly not reported for this plan")
+        #expect(tooltip(account) == "sample, Codex Pro Lite, Session 0%, not started, Weekly not reported for this plan")
         account.fiveHour = LimitInfo(percent: 94.6, status: "rejected")
-        #expect(tooltip(account) == "pho · Codex Pro Lite · Session 95%, reset time unavailable, limit reached · Weekly not reported for this plan")
+        #expect(tooltip(account) == "sample, Codex Pro Lite, Session 95%, reset time unavailable, limit reached, Weekly not reported for this plan")
         account.fiveHour = LimitInfo(resetsAt: "2026-10-23T12:00:30Z", percent: 15)
-        #expect(tooltip(account) == "pho · Codex Pro Lite · Session 15%, resets in <1m · Weekly not reported for this plan")
+        #expect(tooltip(account) == "sample, Codex Pro Lite, Session 15%, resets in <1m, Weekly not reported for this plan")
+        account.fiveHour = LimitInfo(resetsAt: "2026-10-23T11:59:00Z", percent: 41, status: "rejected")
+        #expect(tooltip(account) == "sample, Codex Pro Lite, Session 41%, Reset time passed, Weekly not reported for this plan")
     }
 
     @Test @MainActor func failedRowsAndRenewalTooltips() {
         let now = Date(timeIntervalSince1970: 100_000)
-        var account = UsageAccount(id: "pho", label: "pho", plan: "max",
+        var account = UsageAccount(id: "sample", label: "sample", plan: "max",
                                    fiveHour: LimitInfo(percent: 15), sevenDay: LimitInfo(percent: 82))
         #expect(MenuFormatting.failedRowText(.ok) == nil)
         #expect(MenuFormatting.failedRowText(.stale) == nil)
         account.state = .tokenRejected
         #expect(MenuFormatting.failedRowText(account.state) == "Sign In Again…")
-        #expect(MenuFormatting.accountTooltip(account, now: now) == "pho · Claude Max · Sign-in expired · Renew in Settings")
+        #expect(MenuFormatting.accountTooltip(account, now: now) == "sample, Claude Max, Sign-in expired, Renew in Settings")
         account.state = .error
         #expect(MenuFormatting.failedRowText(account.state) == "⚠︎ error")
-        #expect(MenuFormatting.accountTooltip(account, now: now) == "pho · Claude Max · Couldn't load usage · Renew in Settings")
+        #expect(MenuFormatting.accountTooltip(account, now: now) == "sample, Claude Max, Couldn't load usage, Renew in Settings")
     }
 
     @Test @MainActor func rejectedAccountWordingIsSignedOutOnlyForGemini() {
         let now = Date(timeIntervalSince1970: 100_000)
         for provider in Provider.allCases {
-            let account = UsageAccount(id: "pho", label: "pho", state: .tokenRejected, provider: provider)
+            let account = UsageAccount(id: "sample", label: "sample", state: .tokenRejected, provider: provider)
             let status = provider == .gemini ? "Signed out" : "Sign-in expired"
             #expect(MenuFormatting.rejectedAccountText(provider) == status)
             #expect(MenuFormatting.failedRowText(account.state, provider: provider) == "Sign In Again…")
             #expect(MenuFormatting.accountSubtitle(account, now: now) == status)
-            #expect(MenuFormatting.accountTooltip(account, now: now) == "pho · \(account.providerName) · \(status) · Renew in Settings")
+            #expect(MenuFormatting.accountTooltip(account, now: now) == "sample, \(account.providerName), \(status), Renew in Settings")
             #expect(MenuFormatting.failedRowText(.error, provider: provider) == "⚠︎ error")
             #expect(MenuFormatting.failedRowText(.ok, provider: provider) == nil)
             #expect(MenuFormatting.failedRowText(.stale, provider: provider) == nil)

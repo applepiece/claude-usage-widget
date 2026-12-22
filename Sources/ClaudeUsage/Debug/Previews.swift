@@ -4,33 +4,38 @@ import UsageKit
 // Development-only offscreen rendering. No window, panel, status item, app
 // launch callback, login registration or network request is created here.
 @MainActor
-func sampleAccounts(now: Date = Date()) -> [UsageAccount] {
-    func limit(_ value: Double, hours: Double, kind: String? = nil, model: String? = nil) -> LimitInfo {
+func sampleAccounts(now: Date = Date(), longNames: Bool = false) -> [UsageAccount] {
+    func limit(_ value: Double, hours: Double, kind: String? = nil, model: String? = nil,
+               status: String? = nil) -> LimitInfo {
         LimitInfo(utilization: value, resetsAt: UsageFormatting.iso.string(from: now.addingTimeInterval(hours * 3600)),
-                  kind: kind, scope: model.map { LimitScope(model: LimitModel(displayName: $0)) })
+                  kind: kind, scope: model.map { LimitScope(model: LimitModel(displayName: $0)) }, status: status)
     }
     return [
-        UsageAccount(id: "personal", label: "personal", email: "personal@example.com", plan: "max",
-                     source: "keychain", machineLogin: true, fiveHour: limit(15, hours: 3),
-                     sevenDay: limit(82, hours: 96), limits: [
-                        limit(15, hours: 3, kind: "session"),
-                        limit(82, hours: 96, kind: "weekly_all"),
-                        limit(41, hours: 96, kind: "weekly_scoped", model: "Fable"),
-                        limit(63, hours: 96, kind: "weekly_scoped", model: "Opus"),
-                        LimitInfo(kind: "extra_usage", percent: 12),
-                     ], fetchedAt: now.timeIntervalSince1970, provider: .claude),
-        UsageAccount(id: "work", label: "work", email: "work@example.com", plan: "max",
+        UsageAccount(id: "personal", label: "personal", email: "personal@example.invalid", plan: "max",
+                     source: "keychain", machineLogin: true, sevenDay: limit(47, hours: 96),
+                     fetchedAt: now.timeIntervalSince1970, provider: .claude),
+        UsageAccount(id: "work", label: longNames ? "Workspace with a deliberately long display name" : "work",
+                     email: "work@example.invalid", plan: "max",
                      fiveHour: limit(0, hours: 5), sevenDay: limit(37, hours: 120),
                      fetchedAt: now.timeIntervalSince1970, provider: .claude),
-        UsageAccount(id: "team", label: "team", email: "team@example.com", plan: "team",
-                     fiveHour: limit(4, hours: 4), fetchedAt: now.timeIntervalSince1970, provider: .claude),
-        UsageAccount(id: "research", label: "research", plan: "pro",
-                     fiveHour: limit(21, hours: 4), sevenDay: limit(46, hours: 72),
+        UsageAccount(id: "team", label: longNames ? "บัญชีตัวอย่างสำหรับตรวจชื่อภาษาไทยที่ยาวเป็นพิเศษ" : "team",
+                     email: "team@example.invalid", plan: "team",
+                     fiveHour: limit(4, hours: 4), sevenDay: limit(100, hours: 48),
                      fetchedAt: now.timeIntervalSince1970, provider: .claude),
-        UsageAccount(id: "codex-work", label: "work", email: "pro@example.com", plan: "pro lite",
+        UsageAccount(id: "research", label: "research", plan: "pro",
+                     fiveHour: limit(100, hours: 4, status: "rejected"),
+                     sevenDay: limit(41, hours: 72, status: "rejected"), limits: [
+                        limit(100, hours: 4, kind: "session", status: "rejected"),
+                        limit(41, hours: 72, kind: "weekly_all", status: "rejected"),
+                        limit(41, hours: 72, kind: "weekly_scoped", model: "Fable"),
+                        limit(63, hours: 72, kind: "weekly_scoped", model: "Opus"),
+                        LimitInfo(kind: "extra_usage", percent: 12),
+                     ],
+                     fetchedAt: now.timeIntervalSince1970, provider: .claude),
+        UsageAccount(id: "codex-work", label: "workspace", email: "workspace@example.invalid", plan: "pro lite",
                      source: "codex", sevenDay: limit(12, hours: 96), fetchedAt: now.timeIntervalSince1970,
                      provider: .codex, asOf: now.timeIntervalSince1970 - 120, quotaSource: "live"),
-        UsageAccount(id: "codex-personal", label: "personal", email: "edu@example.com", plan: "edu",
+        UsageAccount(id: "codex-personal", label: "learning", email: "learning@example.invalid", plan: "edu",
                      source: "codex", fiveHour: limit(1, hours: 4), sevenDay: limit(0, hours: 168),
                      fetchedAt: now.timeIntervalSince1970, provider: .codex,
                      asOf: now.timeIntervalSince1970, quotaSource: "live"),
@@ -42,8 +47,8 @@ func sampleAccounts(now: Date = Date()) -> [UsageAccount] {
                                   scope: LimitScope(model: LimitModel(displayName: "Claude and GPT models"))),
                      ], fetchedAt: now.timeIntervalSince1970, expiresAt: "2026-12-19", provider: .gemini,
                      asOf: now.timeIntervalSince1970, quotaSource: "live"),
-        UsageAccount(id: "gemini-work", label: "work", source: "gemini",
-                     state: .tokenRejected, provider: .gemini),
+        UsageAccount(id: "gemini-work", label: "sandbox", source: "gemini",
+                     fiveHour: limit(6, hours: 2), sevenDay: limit(4, hours: 96), provider: .gemini),
     ]
 }
 
@@ -84,7 +89,8 @@ private final class MenuPreviewRow: NSView {
             .font: font, .foregroundColor: item.isEnabled ? NSColor.labelColor : NSColor.secondaryLabelColor,
         ]
         let title = item.attributedTitle ?? NSAttributedString(string: item.title, attributes: attributes)
-        title.draw(in: NSRect(x: AccountMenuTitle.titleInset, y: 4, width: AccountMenuTitle.weeklyTab, height: bounds.height - 8))
+        title.draw(in: NSRect(x: MenuMetrics.leading, y: 4,
+                              width: bounds.width - MenuMetrics.leading - MenuMetrics.trailing, height: bounds.height - 8))
         if item.state == .on {
             NSAttributedString(string: "✓", attributes: attributes).draw(at: NSPoint(x: 6, y: 4))
         } else if item.state == .mixed {
@@ -93,16 +99,6 @@ private final class MenuPreviewRow: NSView {
         if item.submenu != nil {
             NSAttributedString(string: "›", attributes: attributes)
                 .draw(at: NSPoint(x: bounds.width - 14, y: 4))
-        }
-        if let value = item.badge?.stringValue {
-            let text = NSAttributedString(string: value, attributes: [
-                .font: font, .foregroundColor: NSColor.secondaryLabelColor,
-            ])
-            text.draw(at: NSPoint(x: bounds.width - 22 - text.size().width, y: 4))
-        }
-        if !item.keyEquivalent.isEmpty {
-            let key = NSAttributedString(string: "⌘" + item.keyEquivalent.uppercased(), attributes: attributes)
-            key.draw(at: NSPoint(x: bounds.width - 14 - key.size().width, y: 4))
         }
     }
 }
@@ -198,7 +194,7 @@ func renderPreview(kind: String, path: String, dark: Bool, signedOut: Bool, two:
             $0.view?.frame.height ?? ($0.isSeparatorItem ? 10 : max(24, ceil($0.attributedTitle?.size().height ?? 16) + 8))
         }
         let height = heights.reduce(16, +)
-        canvas = PreviewCanvas(frame: NSRect(x: 0, y: 0, width: 300, height: height))
+        canvas = PreviewCanvas(frame: NSRect(x: 0, y: 0, width: MenuMetrics.width, height: height))
         var y = height - 8
         for (index, item) in items.enumerated() {
             y -= heights[index]
@@ -207,10 +203,10 @@ func renderPreview(kind: String, path: String, dark: Bool, signedOut: Bool, two:
                 view.frame.origin = NSPoint(x: 0, y: y)
                 canvas.addSubview(view)
             } else if item.isSeparatorItem {
-                let line = NSBox(frame: NSRect(x: 14, y: y + 4, width: 272, height: 1))
+                let line = NSBox(frame: NSRect(x: 14, y: y + 4, width: MenuMetrics.width - 28, height: 1))
                 line.boxType = .separator; canvas.addSubview(line)
             } else {
-                canvas.addSubview(MenuPreviewRow(item: item, frame: NSRect(x: 0, y: y, width: 300, height: heights[index])))
+                canvas.addSubview(MenuPreviewRow(item: item, frame: NSRect(x: 0, y: y, width: MenuMetrics.width, height: heights[index])))
             }
         }
     default: return 2

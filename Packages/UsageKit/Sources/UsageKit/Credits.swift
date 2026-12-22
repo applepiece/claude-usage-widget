@@ -247,13 +247,18 @@ public struct CreditRowPresentation: Sendable {
     public let showsMeter: Bool
     public let fraction: Double
     public let warningReason: CreditWarning?
+    public let warningText: String?
     public let stale: Bool
     public var warning: Bool { warningReason != nil }
     public var unavailable: Bool { !provider.hasBalance }
 
     public init(_ provider: CreditProvider, updatedAt: Date?, now: Date,
                 checker: CreditChecker? = nil, warnDays: Int = 7,
-                locale: Locale = .current, timeZone: TimeZone = .current) {
+                locale: Locale = .current, timeZone: TimeZone = .current,
+                bundle: LocalizedStringResource.BundleDescription = .main) {
+        func localized(_ value: String.LocalizationValue) -> String {
+            String(localized: LocalizedStringResource(value, locale: locale, bundle: bundle))
+        }
         self.provider = provider
         card = CreditCardPresentation(provider, now: now, checker: checker, locale: locale, timeZone: timeZone)
         shortLabel = Self.shortLabel(provider.label)
@@ -264,8 +269,21 @@ public struct CreditRowPresentation: Sendable {
                                              estimated: provider.estimated == true)
             showsMeter = granted > 0
             fraction = CreditFormatting.fraction(remaining: remaining, granted: granted)
-            warningReason = CreditFormatting.warningReason(remaining: remaining, granted: granted, expiry: provider.nextExpiry,
-                                                           now: now, warnDays: warnDays, timeZone: timeZone)
+            warningReason = remaining <= 0 ? .lowBalance(percent: 0) :
+                CreditFormatting.warningReason(remaining: remaining, granted: granted, expiry: provider.nextExpiry,
+                                               now: now, warnDays: warnDays, timeZone: timeZone)
+            switch warningReason {
+            case .lowBalance:
+                warningText = remaining <= 0 ? localized("Used up") : localized("Running low")
+            case let .expiry(days, _):
+                switch days {
+                case 0: warningText = localized("Expires today")
+                case 1: warningText = localized("Expires tomorrow")
+                default: warningText = localized("Expires in \(days) days")
+                }
+            case nil:
+                warningText = nil
+            }
             var annotations: [String] = []
             if let anchor = provider.anchorAt, let date = CreditFormatting.date(anchor),
                (provider.staleDays ?? 0) >= 7 || now.timeIntervalSince(date) >= 7 * 86400 {
@@ -280,10 +298,12 @@ public struct CreditRowPresentation: Sendable {
             showsMeter = false
             fraction = 0
             warningReason = nil
+            warningText = nil
         }
         detail = ([shortLabel, amount] + detailItems + [annotation, provider.note])
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-        accessibilityLabel = detail + (provider.anchorStale == true || checker?.stale == true ? " ⚠️" : "")
+        accessibilityLabel = detail + (warningText.map { ", " + $0 } ?? "")
+            + (provider.anchorStale == true || checker?.stale == true ? " ⚠️" : "")
     }
 
     public static func shortLabel(_ label: String) -> String {
@@ -448,7 +468,7 @@ public struct CreditsMenuPresentation: Sendable {
     public let totalRemaining: Double
     public let totalAmount: String
     public let rows: [CreditRowPresentation]
-    public let warning: String?
+    public let needsAttention: Bool
 
     public var mainRows: [CreditRowPresentation] { display == .providers ? rows : [] }
     public var submenuRows: [CreditRowPresentation] { display == .total ? rows : [] }
@@ -471,42 +491,14 @@ public struct CreditsMenuPresentation: Sendable {
         let healthy = providers.filter(\.hasBalance)
         totalRemaining = healthy.reduce(0) { $0 + max(0, $1.remaining ?? 0) }
         let total = healthy.isEmpty ? "—" :
-            CreditFormatting.amountLeft(totalRemaining, partial: healthy.contains { $0.spendSource == .ledgerPartial },
-                                        locale: locale, bundle: bundle)
+            CreditFormatting.amount(totalRemaining, partial: healthy.contains { $0.spendSource == .ledgerPartial })
         let unavailable = providers.count - healthy.count
-        totalAmount = total + (unavailable > 0 ? localized(" · \(unavailable) unavailable") : "")
+        totalAmount = total + (unavailable > 0 ? localized(", \(unavailable) unavailable") : "")
         rows = self.display == .off ? [] : providers.map {
             CreditRowPresentation($0, updatedAt: updatedAt, now: now, checker: checker,
-                                  warnDays: warnDays, locale: locale, timeZone: timeZone)
+                                  warnDays: warnDays, locale: locale, timeZone: timeZone, bundle: bundle)
         }
-        let warnings = rows.filter(\.warning)
-        // Imminent expiries come first, then the lowest remaining fraction.
-        let urgent = warnings.min { lhs, rhs in
-            switch (lhs.warningReason, rhs.warningReason) {
-            case let (.expiry(left, _), .expiry(right, _)): return left < right
-            case (.expiry, _): return true
-            case (_, .expiry): return false
-            default: return lhs.fraction < rhs.fraction
-            }
-        }
-        if let urgent, let reason = urgent.warningReason {
-            let text: String
-            switch reason {
-            case let .expiry(days, amount):
-                let value = CreditFormatting.amount(amount, partial: urgent.provider.spendSource == .ledgerPartial)
-                switch days {
-                case 0: text = localized("\(urgent.shortLabel): \(value) expires today")
-                case 1: text = localized("\(urgent.shortLabel): \(value) expires tomorrow")
-                default: text = localized("\(urgent.shortLabel): \(value) expires in \(days) days")
-                }
-            case let .lowBalance(percent):
-                text = localized("\(urgent.shortLabel): \(percent)% left")
-            }
-            let more = warnings.count - 1
-            warning = more > 0 ? text + localized(" · +\(more) more") : text
-        } else {
-            warning = nil
-        }
+        needsAttention = rows.contains(where: \.warning)
     }
 }
 
@@ -589,12 +581,14 @@ public enum CreditFormatting {
 
     public static func warningReason(remaining: Double, granted: Double, expiry: CreditExpiry?, now: Date,
                                      warnDays: Int = 7, timeZone: TimeZone = .current) -> CreditWarning? {
-        if let expiry, expiry.amount.isFinite, expiry.amount > 0, let date = date(expiry.date), date >= now {
+        if let expiry, expiry.amount.isFinite, expiry.amount > 0,
+           let date = calendarDate(expiry.date, timeZone: timeZone) {
             var calendar = Calendar(identifier: .gregorian)
             calendar.timeZone = timeZone
-            let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now),
-                                               to: calendar.startOfDay(for: date)).day ?? 0
-            if days <= warnDays { return .expiry(days: days, amount: expiry.amount) }
+            let today = calendar.startOfDay(for: now)
+            let earliest = expiry.date.count == 10 ? today : now
+            let days = calendar.dateComponents([.day], from: today, to: calendar.startOfDay(for: date)).day ?? 0
+            if date >= earliest, days <= warnDays { return .expiry(days: days, amount: expiry.amount) }
         }
         if granted > 0, remaining.isFinite, granted.isFinite, remaining / granted < 0.20 {
             return .lowBalance(percent: Int((fraction(remaining: remaining, granted: granted) * 100).rounded()))

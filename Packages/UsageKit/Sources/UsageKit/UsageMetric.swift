@@ -57,6 +57,13 @@ public enum UsageMetric: Hashable, Sendable {
         return String(localized: LocalizedStringResource(title, locale: locale, bundle: bundle))
     }
 
+    public func menuCaption(locale: Locale, bundle: LocalizedStringResource.BundleDescription = .main) -> String {
+        if self == .session {
+            return String(localized: LocalizedStringResource("5 hours", locale: locale, bundle: bundle))
+        }
+        return shortTitle(locale: locale, bundle: bundle)
+    }
+
     public var colorKey: UsageMetricColor {
         switch self {
         case .session: .orange
@@ -133,9 +140,22 @@ public enum UsageMetric: Hashable, Sendable {
 
 /// Shared geometry keeps menu columns and stacked widget sizing independent of AppKit.
 public enum UsageBarLayout {
-    public static func menuColumnStops(count: Int) -> [Double] {
+    public struct MenuColumn: Equatable, Sendable {
+        public let barStart: Double
+        public let barWidth: Double
+        public let numberEnd: Double
+    }
+
+    public static let menuNumberEnd: Double = 266
+
+    public static func menuColumns(count: Int) -> [MenuColumn] {
         let count = min(3, max(1, count))
-        return (0..<count).map { 264 - Double(count - 1 - $0) * 54 }
+        let compact = count == 3
+        let spacing: Double = compact ? 60 : 78
+        return (0..<count).map { index in
+            let end = menuNumberEnd - Double(count - 1 - index) * spacing
+            return MenuColumn(barStart: end - (compact ? 51 : 66), barWidth: compact ? 14 : 28, numberEnd: end)
+        }
     }
 
     public static func widgetHeight(count: Int) -> Double {

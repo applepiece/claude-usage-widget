@@ -103,7 +103,7 @@ struct QAOptions {
     }
 
     @MainActor func accounts() -> [UsageAccount] {
-        var accounts = sampleAccounts()
+        var accounts = sampleAccounts(longNames: state == "long-names")
         let manualIDs: Set<String> = ["team", "codex-personal"]
         for index in accounts.indices {
             if accounts[index].machineLogin { accounts[index].origin = "this_mac" }
@@ -114,11 +114,15 @@ struct QAOptions {
         }
         if usesAccountFixtures {
             accounts.append(UsageAccount(id: "hidden-sample", label: "sample-hidden",
-                                         email: "hidden@example.com", provider: .claude, origin: "envoy"))
+                                         email: "hidden@example.invalid", provider: .claude, origin: "envoy"))
         }
         switch state {
         case "signedout": return []
         case "single": return Array(accounts.prefix(1))
+        case "no-claude": return accounts.filter { $0.provider != .claude }
+        case "past-reset":
+            accounts[0].sevenDay = LimitInfo(resetsAt: UsageFormatting.iso.string(from: Date().addingTimeInterval(-60)),
+                                             kind: "weekly_all", percent: 47)
         case "stale":
             for index in accounts.indices {
                 accounts[index].state = .stale
@@ -132,8 +136,9 @@ struct QAOptions {
         case "limits":
             if !accounts.isEmpty {
                 accounts[0].limits = [
-                    LimitInfo(kind: "session", percent: 95, status: "rejected"),
-                    LimitInfo(kind: "weekly_all"),
+                    LimitInfo(kind: "session", percent: 100, status: "rejected"),
+                    LimitInfo(kind: "weekly_all", percent: 41, status: "rejected"),
+                    LimitInfo(kind: "weekly_scoped", scope: LimitScope(model: LimitModel(displayName: "Fable"))),
                     LimitInfo(kind: "weekly_scoped", percent: 0,
                               scope: LimitScope(model: LimitModel(displayName: "Sonnet"))),
                 ]

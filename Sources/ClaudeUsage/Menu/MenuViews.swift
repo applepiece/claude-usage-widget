@@ -29,8 +29,11 @@ extension UsageMetric {
 // (after the state column) and right-aligned content ends where the account
 // rows' last number column ends, measured on macOS 27 without key equivalents.
 enum MenuMetrics {
+    static let width: CGFloat = 320
     static let leading: CGFloat = 30
-    static let trailing: CGFloat = 24
+    static let trailing: CGFloat = 35
+    // Native title coordinates leave room for the submenu arrow.
+    static let submenuValueTab = CGFloat(UsageBarLayout.menuNumberEnd)
 
     static var locale: Locale {
         let current = Locale.current
@@ -102,8 +105,8 @@ final class AccountHeaderView: NSView {
             statusSymbol = "exclamationmark.triangle.fill"
         case .tokenRejected:
             status = account?.provider == .gemini
-                ? String(localized: "Signed out · renew in Settings")
-                : String(localized: "Sign-in expired · renew in Settings")
+                ? String(localized: "Signed out. Click the account to sign in.")
+                : String(localized: "Sign-in expired. Click the account to renew.")
             statusColor = .systemRed
             statusSymbol = "xmark.octagon.fill"
         case .error:
@@ -115,7 +118,7 @@ final class AccountHeaderView: NSView {
             statusColor = .secondaryLabelColor
             statusSymbol = ""
         }
-        super.init(frame: NSRect(x: 0, y: 0, width: 300, height: signedOut ? 44 : (status == nil ? 46 : 71)))
+        super.init(frame: NSRect(x: 0, y: 0, width: MenuMetrics.width, height: signedOut ? 44 : (status == nil ? 46 : 71)))
         autoresizingMask = [.width]
         // Preserve the existing 10pt gap above a 15pt status line.
         let extra: CGFloat = status == nil ? 0 : 25
@@ -126,18 +129,18 @@ final class AccountHeaderView: NSView {
         let textX: CGFloat = MenuMetrics.leading + (signedOut ? 42 : 38)
         let textY: CGFloat = signedOut || status != nil ? 4 : 8
         nameLabel.frame = NSRect(x: textX, y: textY + 16 + extra,
-                                width: 300 - MenuMetrics.trailing - textX - (plan == nil ? 0 : tagWidth + 8), height: 17)
+                                width: bounds.width - MenuMetrics.trailing - textX - (plan == nil ? 0 : tagWidth + 8), height: 17)
         nameLabel.autoresizingMask = [.width]
         addSubview(nameLabel)
         let email = menuLabel(detail, size: 11, color: .secondaryLabelColor)
         email.lineBreakMode = .byTruncatingMiddle
-        email.frame = NSRect(x: textX, y: textY + extra, width: 300 - MenuMetrics.trailing - textX, height: 15)
+        email.frame = NSRect(x: textX, y: textY + extra, width: bounds.width - MenuMetrics.trailing - textX, height: 15)
         email.autoresizingMask = [.width]
         addSubview(email)
         if let status {
-            let label = menuLabel(status, size: 11, color: statusColor)
+            let label = menuLabel(status, size: 11)
             label.frame = NSRect(x: MenuMetrics.leading + 16, y: 4,
-                                 width: 300 - MenuMetrics.trailing - MenuMetrics.leading - 16, height: 15)
+                                 width: bounds.width - MenuMetrics.trailing - MenuMetrics.leading - 16, height: 15)
             label.autoresizingMask = [.width]
             addSubview(label)
         }
@@ -183,6 +186,9 @@ final class UsageLimitRowView: NSView {
     private let bottomPadding: CGFloat
     private let nameText: NSAttributedString
     private let valueText: NSAttributedString
+    private let fullReset: String
+    private let shortReset: String
+    private static let resetFont = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
 
     init(limit: LimitInfo, now: Date, first: Bool, last: Bool) {
         self.limit = limit
@@ -196,41 +202,15 @@ final class UsageLimitRowView: NSView {
         ])
         let percent = limit.value.map { String(localized: "\(Int($0.rounded()))%") } ?? String(localized: "–")
         let reset = limit.resetsAt.flatMap(parseISO)
-        let shortReset = MenuFormatting.shortResetText(value: limit.value, reset: reset, now: now, weekdayLocale: locale)
-        let text = NSMutableAttributedString(string: shortReset, attributes: [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular),
-            .foregroundColor: NSColor.secondaryLabelColor,
-        ])
-        let suffix = limit.value != nil && limit.status == "rejected" ? String(localized: " · limit") : ""
-        if !suffix.isEmpty {
-            text.append(NSAttributedString(string: suffix, attributes: [
-                .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular),
-                .foregroundColor: usageRed,
-            ]))
-        }
-        if text.length > 0 {
-            if !shortReset.isEmpty,
-               let symbol = NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: nil)?
-                .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 9, weight: .regular)
-                    .applying(NSImage.SymbolConfiguration(paletteColors: [.secondaryLabelColor]))) {
-                let attachment = NSTextAttachment()
-                attachment.image = symbol
-                attachment.bounds = NSRect(x: 0, y: 0, width: 9, height: 9)
-                let prefix = NSMutableAttributedString(attachment: attachment)
-                prefix.append(NSAttributedString(string: " ", attributes: [.font: NSFont.systemFont(ofSize: 11)]))
-                text.insert(prefix, at: 0)
-            }
-            let font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-            let spaceWidth = (" " as NSString).size(withAttributes: [.font: font]).width
-            text.append(NSAttributedString(string: " ", attributes: [.font: font, .kern: 6 - spaceWidth]))
-        }
-        text.append(NSAttributedString(string: percent, attributes: [
+        shortReset = MenuFormatting.shortResetText(value: limit.value, reset: reset, now: now, weekdayLocale: locale)
+        fullReset = shortReset.isEmpty ? "" :
+            MenuFormatting.resetCaption(value: limit.value, reset: reset, now: now, weekdayLocale: locale)
+        valueText = NSAttributedString(string: percent, attributes: [
             .font: NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .semibold),
-            .foregroundColor: (limit.value ?? 0) >= 90 || limit.status == "rejected" ? usageRed : NSColor.labelColor,
-        ]))
-        valueText = text
+            .foregroundColor: limit.value.map { $0 >= 90 ? usageRed : NSColor.labelColor } ?? NSColor.secondaryLabelColor,
+        ])
         // Text 16, gap 6, bar 4; 6 after the header, 10 between rows, 8 at the end.
-        super.init(frame: NSRect(x: 0, y: 0, width: 300, height: 26 + (first ? 6 : 0) + bottomPadding))
+        super.init(frame: NSRect(x: 0, y: 0, width: MenuMetrics.width, height: 26 + (first ? 6 : 0) + bottomPadding))
         autoresizingMask = [.width]
         setAccessibilityElement(true)
         setAccessibilityRole(.levelIndicator)
@@ -238,22 +218,36 @@ final class UsageLimitRowView: NSView {
         setAccessibilityValue(limit.value.map { String(localized: "\(Int($0.rounded())) percent") }
                               ?? String(localized: "Not reported for this plan"))
         let help = MenuFormatting.resetHelp(value: limit.value, reset: reset, now: now, weekdayLocale: locale)
-        setAccessibilityHelp(help + (limit.status == "rejected" ? String(localized: " · Limit reached") : ""))
+        setAccessibilityHelp(MenuFormatting.limitReached(limit) ? help + ". " + String(localized: "Limit reached") : help)
         setAccessibilityChildren([])
     }
 
     required init?(coder: NSCoder) { nil }
 
     override func draw(_ dirtyRect: NSRect) {
+        let y = bottomPadding + 10
         let rightX = bounds.width - MenuMetrics.trailing - valueText.size().width
-        valueText.draw(at: NSPoint(x: rightX, y: bottomPadding + 10))
-        nameText.draw(in: NSRect(x: MenuMetrics.leading, y: bottomPadding + 10,
-                                 width: max(0, rightX - MenuMetrics.leading - 8), height: 16))
+        valueText.draw(at: NSPoint(x: rightX, y: y))
+        var nameRight = rightX - 8
+        let attributes: [NSAttributedString.Key: Any] = [.font: Self.resetFont, .foregroundColor: NSColor.secondaryLabelColor]
+        let reset = MenuFormatting.fittingResetCaption(full: fullReset, short: shortReset,
+            availableWidth: nameRight - MenuMetrics.leading - nameText.size().width - 8) {
+                ($0 as NSString).size(withAttributes: attributes).width
+            }
+        let resetWidth = ceil((reset as NSString).size(withAttributes: attributes).width)
+        if !reset.isEmpty, resetWidth <= nameRight - MenuMetrics.leading - 32 {
+            let resetX = nameRight - resetWidth
+            (reset as NSString).draw(at: NSPoint(x: resetX, y: y + 1), withAttributes: attributes)
+            nameRight = resetX - 8
+        }
+        nameText.draw(in: NSRect(x: MenuMetrics.leading, y: y,
+                                 width: max(0, nameRight - MenuMetrics.leading), height: 17))
+        guard let value = limit.value else { return }
         let track = NSRect(x: MenuMetrics.leading, y: bottomPadding,
                            width: bounds.width - MenuMetrics.leading - MenuMetrics.trailing, height: 4)
         NSColor.quaternaryLabelColor.setFill()
         NSBezierPath(roundedRect: track, xRadius: 2, yRadius: 2).fill()
-        guard let value = limit.value, value > 0 else { return }
+        guard value > 0 else { return }
         let color = value >= 90 ? usageRed : (limit.kind == "session" ? usageOrange : usagePurple)
         color.setFill()
         let fill = NSRect(x: track.minX, y: track.minY, width: max(5, track.width * value / 100), height: 4)
@@ -261,57 +255,92 @@ final class UsageLimitRowView: NSView {
     }
 }
 
+@MainActor
+final class AccountProviderHeading: NSView {
+    private var name = ""
+    private var slots: [UsageMetric] = []
+    private static let captionFont = NSFont.systemFont(ofSize: 11)
+
+    init(first: Bool) {
+        // Extra space above a later group separates it from the rows before it.
+        super.init(frame: NSRect(x: 0, y: 0, width: MenuMetrics.width, height: first ? 21 : 28))
+        autoresizingMask = [.width]
+        setAccessibilityElement(true)
+        setAccessibilityRole(.staticText)
+    }
+
+    required init?(coder: NSCoder) { nil }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func update(name: String, slots: [UsageMetric]) {
+        guard name != self.name || slots != self.slots else { return }
+        self.name = name
+        self.slots = slots
+        setAccessibilityLabel(([name] + slots.map { $0.menuCaption(locale: MenuMetrics.locale) }).joined(separator: ", "))
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let x = MenuMetrics.leading
+        let nameAttributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: NSColor.secondaryLabelColor,
+        ]
+        (name as NSString).draw(at: NSPoint(x: x, y: 3), withAttributes: nameAttributes)
+        guard !slots.isEmpty else { return }
+        let font = Self.captionFont
+        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.secondaryLabelColor]
+        let columns = UsageBarLayout.menuColumns(count: slots.count)
+        var previousEnd = (name as NSString).size(withAttributes: nameAttributes).width
+        for (slot, column) in zip(slots, columns) {
+            let width = min(slots.count == 3 ? 52 : 70, column.numberEnd - previousEnd - 8)
+            let label = AccountMenuTitle.fittedLabel(slot.menuCaption(locale: MenuMetrics.locale), width: width, font: font)
+            let textWidth = (label as NSString).size(withAttributes: attributes).width
+            (label as NSString).draw(at: NSPoint(x: x + column.numberEnd - textWidth, y: 3), withAttributes: attributes)
+            previousEnd = column.numberEnd
+        }
+    }
+}
+
 /// Attributed titles keep the account list in AppKit's native menu tracking.
 @MainActor
 enum AccountMenuTitle {
-    static let titleInset: CGFloat = 22
-    // Allow a 22pt native state/title gutter so the last column ends at x=286.
-    // These are title-relative stops; verify the system gutter in native QA.
-    static let weeklyTab: CGFloat = 264
     private static let font = NSFont.systemFont(ofSize: 13)
     private static let numberFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
 
-    static func caption(slots: [UsageMetric]) -> NSAttributedString {
-        let captionFont = NSFont.systemFont(ofSize: 10.5)
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.tabStops = UsageBarLayout.menuColumnStops(count: slots.count).map {
-            NSTextTab(textAlignment: .right, location: $0)
-        }
-        paragraph.defaultTabInterval = 0
-        paragraph.baseWritingDirection = .leftToRight
-        let locale = MenuMetrics.locale
-        let titles = slots.map { fittedLabel($0.shortTitle(locale: locale), width: 48, font: captionFont) }
-        return NSAttributedString(string: "\t" + titles.joined(separator: "\t"), attributes: [
-            .font: captionFont, .foregroundColor: NSColor.tertiaryLabelColor, .paragraphStyle: paragraph,
-        ])
-    }
-
     static func make(_ account: UsageAccount, slots: [UsageMetric] = UsageMetric.defaultSlots) -> NSAttributedString {
         let failed = MenuFormatting.failedRowText(account.state, provider: account.provider)
-        let stops = UsageBarLayout.menuColumnStops(count: slots.count)
+        let columns = UsageBarLayout.menuColumns(count: slots.count)
+        let end = CGFloat(UsageBarLayout.menuNumberEnd)
         let paragraph = NSMutableParagraphStyle()
-        paragraph.tabStops = (failed == nil ? stops : [Double(weeklyTab)]).map {
-            NSTextTab(textAlignment: .right, location: $0)
-        }
+        paragraph.tabStops = failed == nil ? columns.flatMap { column in
+            [NSTextTab(textAlignment: .left, location: column.barStart),
+             NSTextTab(textAlignment: .right, location: column.numberEnd)]
+        } : [NSTextTab(textAlignment: .right, location: end)]
         paragraph.defaultTabInterval = 0
         paragraph.lineBreakMode = .byClipping
         paragraph.baseWritingDirection = .leftToRight
-        let text = NSMutableAttributedString(attributedString: attachment(providerGlyph(account.provider), y: -2))
-        // Reserve room for a three-digit meter plus separation before the first tab.
-        let labelWidth = failed.map { weeklyTab - ($0 as NSString).size(withAttributes: [.font: numberFont]).width - 28 }
-            ?? (CGFloat(stops[0]) - 48 - 16 - 8)
-        text.append(NSAttributedString(string: " " + fittedLabel(account.label, width: labelWidth), attributes: [
+        let labelWidth = failed.map { end - ($0 as NSString).size(withAttributes: [.font: numberFont]).width - 8 }
+            ?? (columns[0].barStart - 8)
+        let text = NSMutableAttributedString(string: fittedLabel(account.label, width: labelWidth), attributes: [
             .font: font, .foregroundColor: account.state == .stale ? NSColor.secondaryLabelColor : NSColor.labelColor,
-        ]))
-        text.append(NSAttributedString(string: "\t"))
+        ])
         if let failed {
-            text.append(NSAttributedString(string: failed, attributes: [
-                .font: numberFont, .foregroundColor: NSColor.systemOrange,
+            text.append(NSAttributedString(string: "\t" + failed, attributes: [
+                .font: numberFont, .foregroundColor: NSColor.labelColor,
             ]))
         } else {
-            for (index, metric) in slots.enumerated() {
-                if index > 0 { text.append(NSAttributedString(string: "\t")) }
-                text.append(column(metric.value(for: account)?.percent, color: metric.barColor))
+            for (metric, column) in zip(slots, columns) {
+                let value = metric.value(for: account)?.percent
+                text.append(NSAttributedString(string: "\t", attributes: [.font: numberFont]))
+                if let value {
+                    text.append(bar(value, color: metric.barColor, width: column.barWidth))
+                }
+                let percent = value.map { String(localized: "\(Int($0.rounded()))%") } ?? String(localized: "–")
+                text.append(NSAttributedString(string: "\t" + percent, attributes: [
+                    .font: numberFont,
+                    .foregroundColor: value.map { $0 >= 90 ? NSColor.labelColor : NSColor.secondaryLabelColor }
+                        ?? NSColor.secondaryLabelColor,
+                ]))
             }
         }
         let range = NSRange(location: 0, length: text.length)
@@ -320,7 +349,7 @@ enum AccountMenuTitle {
     }
 
     static func alternate(_ title: String) -> NSAttributedString {
-        NSAttributedString(string: fittedLabel(title, width: weeklyTab), attributes: [
+        NSAttributedString(string: fittedLabel(title, width: UsageBarLayout.menuNumberEnd), attributes: [
             .font: font, .foregroundColor: NSColor.labelColor,
         ])
     }
@@ -333,9 +362,16 @@ enum AccountMenuTitle {
             (value as NSString).size(withAttributes: [.font: font]).width
         }
         guard measured(singleLine) > width else { return singleLine }
-        var prefix = singleLine
-        while !prefix.isEmpty, measured(prefix + "…") > width { prefix.removeLast() }
-        return prefix + "…"
+        guard measured("…") <= width else { return "" }
+        let characters = Array(singleLine)
+        var lower = 0
+        var upper = characters.count
+        while lower < upper {
+            let middle = (lower + upper + 1) / 2
+            if measured(String(characters.prefix(middle)) + "…") <= width { lower = middle }
+            else { upper = middle - 1 }
+        }
+        return String(characters.prefix(lower)) + "…"
     }
 
     static func attachment(_ image: NSImage, y: CGFloat) -> NSAttributedString {
@@ -370,26 +406,18 @@ enum AccountMenuTitle {
         }
     }
 
-    private static func column(_ value: Double?, color: NSColor) -> NSAttributedString {
-        let meter = NSImage(size: NSSize(width: 14, height: 4), flipped: false) { _ in
-        let track = NSRect(x: 0, y: 0, width: 14, height: 4)
-        // A touch stronger than quaternaryLabelColor so the track reads on the menu material.
-        NSColor.labelColor.withAlphaComponent(0.18).setFill()
-        NSBezierPath(roundedRect: track, xRadius: 2, yRadius: 2).fill()
-        if let value, value > 0 {
-            (value >= 90 ? usageRed : color).setFill()
-            NSBezierPath(roundedRect: NSRect(x: 0, y: 0, width: max(3, 14 * value / 100), height: 4),
-                         xRadius: 2, yRadius: 2).fill()
-        }
+    private static func bar(_ value: Double, color: NSColor, width: CGFloat) -> NSAttributedString {
+        let meter = NSImage(size: NSSize(width: width, height: 4), flipped: false) { track in
+            NSColor.labelColor.withAlphaComponent(0.18).setFill()
+            NSBezierPath(roundedRect: track, xRadius: 2, yRadius: 2).fill()
+            if value > 0 {
+                (value >= 90 ? usageRed : color).setFill()
+                NSBezierPath(roundedRect: NSRect(x: 0, y: 0, width: max(3, width * value / 100), height: 4),
+                             xRadius: 2, yRadius: 2).fill()
+            }
             return true
         }
-        let text = NSMutableAttributedString(attributedString: attachment(meter, y: 3))
-        let spaceWidth = (" " as NSString).size(withAttributes: [.font: numberFont]).width
-        text.append(NSAttributedString(string: " ", attributes: [.font: numberFont, .kern: 4 - spaceWidth]))
-        text.append(NSAttributedString(string: value.map { String(Int($0.rounded())) } ?? "–", attributes: [
-            .font: numberFont, .foregroundColor: (value ?? 0) >= 90 ? NSColor.labelColor : NSColor.secondaryLabelColor,
-        ]))
-        return text
+        return attachment(meter, y: 3)
     }
 }
 
@@ -502,8 +530,6 @@ final class CreditCardView: NSView {
 /// Native items preserve AppKit's highlight, keyboard and click behavior.
 @MainActor
 enum CreditMenuTitle {
-    // Leave room for the native submenu arrow in the 300pt menu.
-    static let trailingTab: CGFloat = 248
     private static let numberFont = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .regular)
 
     static func amountColumnWidth(_ presentation: CreditsMenuPresentation) -> CGFloat {
@@ -512,13 +538,16 @@ enum CreditMenuTitle {
         }))
     }
 
-    static func header(total: String) -> NSAttributedString {
-        let text = NSMutableAttributedString(string: String(localized: "API credits"), attributes: [
-            .font: NSFont.systemFont(ofSize: 11, weight: .semibold),
-            .foregroundColor: NSColor.secondaryLabelColor,
+    static func summary(_ title: String, value: String, needsAttention: Bool = false) -> NSAttributedString {
+        let text = NSMutableAttributedString(string: title + "\t", attributes: [
+            .font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.labelColor,
         ])
-        text.append(NSAttributedString(string: "\t" + total, attributes: [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold),
+        if needsAttention {
+            text.append(warningSymbol(size: 12))
+            text.append(NSAttributedString(string: " ", attributes: [.font: numberFont]))
+        }
+        text.append(NSAttributedString(string: value, attributes: [
+            .font: numberFont,
             .foregroundColor: NSColor.secondaryLabelColor,
         ]))
         text.addAttribute(.paragraphStyle, value: paragraph(), range: NSRange(location: 0, length: text.length))
@@ -527,45 +556,49 @@ enum CreditMenuTitle {
 
     static func make(_ provider: CreditProvider, row: CreditRowPresentation, amountColumnWidth: CGFloat) -> NSAttributedString {
         let font = NSFont.systemFont(ofSize: 13)
-        let barTab = trailingTab - amountColumnWidth - 8 - 56
+        let columnEnd = MenuMetrics.submenuValueTab - amountColumnWidth - 8
+        // One line only: AppKit places the submenu arrow by the last line of a taller title.
+        let status = NSMutableAttributedString()
+        if let warning = row.warningText {
+            status.append(warningSymbol(size: 10))
+            status.append(NSAttributedString(string: " " + warning, attributes: [
+                .font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor,
+            ]))
+        } else {
+            // Resolve dynamic colors when AppKit draws the menu.
+            let meter = NSImage(size: NSSize(width: 56, height: 4), flipped: false) { _ in
+                guard row.showsMeter else { return true }
+                CreditMeter.draw(in: NSRect(x: 0, y: 0, width: 56, height: 4), fraction: row.fraction, warning: false)
+                return true
+            }
+            status.append(AccountMenuTitle.attachment(meter, y: 3))
+        }
         let text = NSMutableAttributedString(attributedString: AccountMenuTitle.attachment(
             AccountMenuTitle.providerGlyph(provider.glyphProvider), y: -2))
-        let label = AccountMenuTitle.fittedLabel(row.shortLabel, width: max(0, barTab - 24))
-        text.append(NSAttributedString(string: " " + label, attributes: [.font: font, .foregroundColor: NSColor.labelColor]))
-        text.append(NSAttributedString(string: "\t"))
-        // Resolve dynamic colors when AppKit draws the menu.
-        let meter = NSImage(size: NSSize(width: 56, height: 4), flipped: false) { _ in
-            guard row.showsMeter else { return true }
-            CreditMeter.draw(in: NSRect(x: 0, y: 0, width: 56, height: 4), fraction: row.fraction, warning: row.warning)
-            return true
-        }
-        text.append(AccountMenuTitle.attachment(meter, y: 3))
+        // The glyph already names the provider, so "Claude · name" needs only the name.
+        let name = row.shortLabel.components(separatedBy: " · ").last ?? row.shortLabel
+        let label = AccountMenuTitle.fittedLabel(name, width: max(0, columnEnd - ceil(status.size().width) - 24))
+        text.append(NSAttributedString(string: " " + label + "\t", attributes: [.font: font, .foregroundColor: NSColor.labelColor]))
+        text.append(status)
         text.append(NSAttributedString(string: "\t" + row.amount, attributes: [
             .font: numberFont, .foregroundColor: row.unavailable ? NSColor.secondaryLabelColor : NSColor.labelColor,
         ]))
-        text.addAttribute(.paragraphStyle, value: paragraph(barTab: barTab), range: NSRange(location: 0, length: text.length))
+        text.addAttribute(.paragraphStyle, value: paragraph(statusEnd: columnEnd), range: NSRange(location: 0, length: text.length))
         return text
     }
 
-    static func warning(_ title: String) -> NSAttributedString {
-        let text = NSMutableAttributedString(string: "")
-        if let symbol = NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: nil)?
+    private static func warningSymbol(size: CGFloat) -> NSAttributedString {
+        guard let symbol = NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: nil)?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 11, weight: .regular)
-                .applying(NSImage.SymbolConfiguration(paletteColors: [.systemOrange]))) {
-            symbol.size = NSSize(width: 12, height: 12)
-            text.append(AccountMenuTitle.attachment(symbol, y: -2))
-            text.append(NSAttributedString(string: " "))
-        }
-        text.append(NSAttributedString(string: title, attributes: [
-            .font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.labelColor,
-        ]))
-        return text
+                .applying(NSImage.SymbolConfiguration(paletteColors: [.systemOrange]))) else { return NSAttributedString() }
+        symbol.size = NSSize(width: size, height: size)
+        return AccountMenuTitle.attachment(symbol, y: size == 12 ? -2 : -1)
     }
 
-    private static func paragraph(barTab: CGFloat? = nil) -> NSParagraphStyle {
+    private static func paragraph(statusEnd: CGFloat? = nil) -> NSParagraphStyle {
         let paragraph = NSMutableParagraphStyle()
-        paragraph.tabStops = (barTab.map { [NSTextTab(textAlignment: .left, location: $0)] } ?? [])
-            + [NSTextTab(textAlignment: .right, location: trailingTab)]
+        paragraph.tabStops = (statusEnd.map { [NSTextTab(textAlignment: .right, location: $0)] } ?? [])
+            + [NSTextTab(textAlignment: .right, location: MenuMetrics.submenuValueTab)]
         paragraph.defaultTabInterval = 0
         paragraph.baseWritingDirection = .leftToRight
         paragraph.lineBreakMode = .byClipping
@@ -575,26 +608,23 @@ enum CreditMenuTitle {
 
 @MainActor
 enum UsageMenuViews {
-    static func items(account: UsageAccount?, now: Date = Date()) -> [NSMenuItem] {
-        var items = [item(with: AccountHeaderView(account: account, now: now))]
-        guard let account, !account.failed else { return items }
-        let limits: [LimitInfo]
-        if let reported = account.limits, !reported.isEmpty { limits = reported }
-        else {
-            limits = [("session", account.fiveHour), ("weekly_all", account.sevenDay)].map { kind, limit in
-                LimitInfo(resetsAt: limit?.resetsAt, kind: kind, percent: limit?.value, status: limit?.status)
+    static func update(in menu: NSMenu, before anchor: NSMenuItem, account: UsageAccount?, now: Date) {
+        var views: [NSView] = [AccountHeaderView(account: account, now: now)]
+        let limits = account.flatMap { $0.failed ? nil : MenuFormatting.cardLimits(for: $0) } ?? []
+        for (index, limit) in limits.enumerated() {
+            views.append(UsageLimitRowView(limit: limit, now: now, first: index == 0, last: index == limits.count - 1))
+        }
+        let current = Array(menu.items.prefix(menu.index(of: anchor)))
+        for (index, view) in views.enumerated() {
+            if index < current.count {
+                current[index].view = view
+            } else {
+                let item = NSMenuItem()
+                item.isEnabled = false
+                item.view = view
+                menu.insertItem(item, at: index)
             }
         }
-        for (index, limit) in limits.enumerated() {
-            items.append(item(with: UsageLimitRowView(limit: limit, now: now, first: index == 0, last: index == limits.count - 1)))
-        }
-        return items
-    }
-
-    private static func item(with view: NSView) -> NSMenuItem {
-        let item = NSMenuItem()
-        item.view = view
-        item.isEnabled = false
-        return item
+        for item in current.dropFirst(views.count) { menu.removeItem(item) }
     }
 }

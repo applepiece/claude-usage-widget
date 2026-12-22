@@ -49,6 +49,8 @@ struct MenuLocalizationTests {
         #expect(MenuFormatting.limitName(extra, locale: thai, bundle: bundle) == "การใช้งานเพิ่มเติม")
         #expect(UsageMetric.session.shortTitle(locale: english, bundle: bundle) == "5h")
         #expect(UsageMetric.session.shortTitle(locale: thai, bundle: bundle) == "5 ชม.")
+        #expect(UsageMetric.session.menuCaption(locale: english, bundle: bundle) == "5 hours")
+        #expect(UsageMetric.session.menuCaption(locale: thai, bundle: bundle) == "5 ชั่วโมง")
         #expect(UsageMetric.weekly.shortTitle(locale: english, bundle: bundle) == "Week")
         #expect(UsageMetric.weekly.shortTitle(locale: thai, bundle: bundle) == "สัปดาห์")
 
@@ -58,10 +60,11 @@ struct MenuLocalizationTests {
                                                       now: now, locale: english, timeZone: .gmt, bundle: bundle)
         let thaiCredits = CreditsMenuPresentation(providers: providers, display: .total, updatedAt: now,
                                                    now: now, locale: thai, timeZone: .gmt, bundle: bundle)
-        #expect(englishCredits.totalAmount == "≤$716.37 left")
-        #expect(englishCredits.warning == "OpenAI: $28.66 expires in 2 days · +1 more")
-        #expect(thaiCredits.totalAmount == "เหลือ ≤$716.37")
-        #expect(thaiCredits.warning == "OpenAI: $28.66 หมดอายุใน 2 วัน · อีก 1 รายการ")
+        #expect(englishCredits.totalAmount == "≤$716.37")
+        #expect(thaiCredits.totalAmount == "≤$716.37")
+        #expect(englishCredits.needsAttention && thaiCredits.needsAttention)
+        #expect(englishCredits.rows.compactMap(\.warningText) == ["Running low", "Expires in 2 days"])
+        #expect(thaiCredits.rows.compactMap(\.warningText) == ["ใกล้หมด", "หมดอายุใน 2 วัน"])
     }
 
     @Test func menuWeekdayFollowsAppLanguageAndKeepsClockPreference() throws {
