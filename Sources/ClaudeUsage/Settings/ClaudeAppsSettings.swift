@@ -141,7 +141,8 @@ private struct ClaudeAppSettingsRow: View {
             }
             SettingsActions {
                 if let error = row.error { Text(verbatim: error) }
-                if model.restartNeeded.contains(row.id) {
+                // Rebuild is disabled while running, so a pending update needs this path.
+                if model.restartNeeded.contains(row.id) || (row.updateReady && row.running && row.profile != nil) {
                     Button("Restart to apply") { Task { await model.restart(row) } }
                 }
                 if let profile = row.profile {
